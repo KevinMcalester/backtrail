@@ -443,7 +443,11 @@ pub fn read(raw: &[u8], named: Option<&[(String, String)]>) -> Option<Said> {
             }
         }
     }
-    if (f.src.is_none() && f.dst.is_none()) || f.src == f.dst {
+    if (f.src.is_none() && f.dst.is_none()) || f.src == f.dst || everyone(&f.src, f.sport) || everyone(&f.dst, f.dport) {
+        return None;
+    }
+    // clocks being set: both sides use the same port, so nothing says who asked whom
+    if f.sport == Some(123) && f.dport == Some(123) {
         return None;
     }
     if let (Some(_), Some(_), Some(sp), Some(dp)) = (&f.src, &f.dst, f.sport, f.dport) {
@@ -458,6 +462,15 @@ pub fn read(raw: &[u8], named: Option<&[(String, String)]>) -> Option<Said> {
         None => stopped_by_name(written.iter().map(|x| (x.0, x.2))).unwrap_or_else(|| stopped(raw)),
     };
     Some(f)
+}
+
+/// Everyone at once is no device: broadcast and multicast addresses.
+fn everyone(a: &Option<String>, port: Option<u16>) -> bool {
+    match a.as_deref().and_then(|a| a.parse::<IpAddr>().ok()) {
+        Some(IpAddr::V4(x)) => x.is_broadcast() || x.is_multicast() || (x.octets()[3] == 255 && matches!(port, Some(67 | 68 | 137 | 138))),
+        Some(IpAddr::V6(x)) => x.is_multicast(),
+        None => false,
+    }
 }
 
 /// "DHCPACK on 10.0.0.5 to aa:bb:cc:dd:ee:01 (till)": address, card address, name.
@@ -531,6 +544,9 @@ mod tests {
             ("it connected to 10.0.0.9.", Some((None, None, Some("10.0.0.9"), None, false))),
             ("moved from 1.2.3.4.5 to 1.2.3.4.6", None),
             ("SRC=999.0.0.1 DST=10.0.0.300", None),
+            ("SRC=10.0.0.5 DST=10.0.0.255 SPT=138 DPT=138", None),
+            ("SRC=10.0.0.5 DST=10.0.0.9 SPT=123 DPT=123", None),
+            ("SRC=10.0.0.5 DST=224.0.0.251 SPT=5353 DPT=5353", None),
         ] {
             let got = read(raw.as_bytes(), None);
             assert_eq!(got.as_ref().map(|f| (f.src.as_deref(), f.sport, f.dst.as_deref(), f.dport, f.stopped)), want, "{raw}");

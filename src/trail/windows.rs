@@ -11,9 +11,9 @@ const RECORD: [&str; 5] = ["RecordNumber", "EventRecordID", "winlog.record_id", 
 const VALUES: [&str; 3] = ["winlog.event_data.", "Event.EventData.", "Event.UserData."];
 
 /// About the event's journey to this file, or numbers that are different each time: nothing a person looks for.
-const ENVELOPE: [&str; 46] = ["message", "port", "host", "tags", "category", "task", "threadid", "keywords", "opcode", "opcodevalue", "severity", "severityvalue", "version", "eventtype",
+const ENVELOPE: [&str; 42] = ["message", "port", "host", "tags", "category", "task", "threadid", "keywords", "opcode", "opcodevalue", "severity", "severityvalue", "version", "eventtype",
     "eventtime", "eventreceivedtime", "utctime", "sourcemodulename", "sourcemoduletype", "sourcename", "providerguid", "executionprocessid", "activityid", "relatedactivityid", "userid",
-    "accountname", "accounttype", "domain", "processguid", "parentprocessguid", "logonguid", "logonid", "subjectlogonid", "targetlogonid", "targetlinkedlogonid", "processid", "newprocessid",
+    "accountname", "accounttype", "domain", "parentprocessguid", "logonguid", "targetlinkedlogonid", "processid", "newprocessid",
     "parentprocessid", "layerrtid", "filterrtid", "layername", "creationutctime", "previouscreationutctime", "hashes", "terminalsessionid", "transactionid"];
 
 fn first<'a>(all: &'a Row, keys: &[&str]) -> Option<&'a str> {

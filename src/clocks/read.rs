@@ -24,6 +24,11 @@ impl Word {
     fn bytes<'a>(&self, body: &'a [u8]) -> &'a [u8] {
         &body[self.at as usize..][..(self.len & (DIGIT - 1)) as usize]
     }
+    /// Is it the name of a detail, as in "User: ann ¦ Process: x"?
+    pub fn names_detail(&self, e: &Event) -> bool {
+        let (from, to) = (self.at as usize, self.at as usize + self.bytes(e.body).len());
+        e.body[to..].starts_with(b": ") && (from == 0 || e.body[..from].ends_with("¦ ".as_bytes()))
+    }
     pub fn text(&self, e: &Event) -> String {
         let t = String::from_utf8_lossy(self.bytes(e.body)).to_ascii_lowercase();
         if self.len & NUMBER != 0 { format!("#{t}") } else { t }

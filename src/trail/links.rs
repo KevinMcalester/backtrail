@@ -15,6 +15,7 @@ pub struct Link {
     pub t: f64,
     pub err: f64,
     pub seen: Seen,
+    pub more: Seen, // further lines of the same logs about it, such as the sign-in over it
     pub stopped: bool,
 }
 
@@ -68,6 +69,8 @@ pub struct Found {
     pub guessed: Vec<(usize, u32)>,
     pub homeless: Vec<(usize, usize)>,
     pub unplaced: usize,
+    pub accounts: HashMap<(usize, u32), String>, // the account a line is about
+    pub sessions: super::sessions::Sessions,
 }
 
 enum Line {
@@ -89,14 +92,21 @@ struct Row {
 
 pub fn collect(logs: &[Log], placed: &Placed, named: &Named, given: &[Option<String>], labels: &[(String, String)], threads: usize) -> Found {
     let mut names = Names::default();
+    let mut accounts = HashMap::new();
     let (mut rows, mut leases, mut unplaced) = (Vec::<Row>::new(), Vec::new(), 0);
     for (n, log) in logs.iter().enumerate() {
         let pieces: Vec<&[Event]> = log.events.chunks(4096).collect();
         let read = parallel(&pieces, threads, |p| p.iter().map(|e| match lines::lease(e.raw) {
-            Some((a, m, h)) => Some(Line::Lease(a, m, h)),
-            None => lines::read(e.raw, named[n].get(&e.line).map(Vec::as_slice)).map(Line::Said),
+            Some((a, m, h)) => (Some(Line::Lease(a, m, h)), None),
+            None => {
+                let row = named[n].get(&e.line).map(Vec::as_slice);
+                (lines::read(e.raw, row).map(Line::Said), super::accounts::account(e.raw, row))
+            }
         }).collect::<Vec<_>>());
-        for (at, line) in read.into_iter().flatten().enumerate() {
+        for (at, (line, who)) in read.into_iter().flatten().enumerate() {
+            if let Some(who) = who {
+                accounts.insert((n, at as u32), who);
+            }
             match (line, placed[n][at]) {
                 (Some(Line::Lease(ip, mac, host)), Some(p)) => leases.push((ip, p.0, mac, host)),
                 (Some(Line::Said(_)), None) => unplaced += 1,
@@ -189,6 +199,8 @@ pub fn collect(logs: &[Log], placed: &Placed, named: &Named, given: &[Option<Str
             let o = &mut links[o];
             if !o.seen.iter().any(|x| x.0 == r.log) {
                 o.seen.push((r.log, r.at));
+            } else {
+                o.more.push((r.log, r.at));
             }
             o.dport = o.dport.or(r.dport);
             o.stopped &= r.stopped;
@@ -198,8 +210,8 @@ pub fn collect(logs: &[Log], placed: &Placed, named: &Named, given: &[Option<Str
             continue;
         }
         last.insert(key, links.len());
-        links.push(Link { src: s, dst: d, dport: r.dport, t: r.t, err: r.err, seen: vec![(r.log, r.at)], stopped: r.stopped });
+        links.push(Link { src: s, dst: d, dport: r.dport, t: r.t, err: r.err, seen: vec![(r.log, r.at)], more: Vec::new(), stopped: r.stopped });
     }
     links.sort_by(|a, b| a.t.total_cmp(&b.t));
-    Found { links, names, own, guessed, homeless, unplaced }
+    Found { links, names, own, guessed, homeless, unplaced, accounts, sessions: super::sessions::collect(logs, named) }
 }

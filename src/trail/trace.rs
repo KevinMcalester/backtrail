@@ -8,6 +8,8 @@ const LIKELY: f64 = 0.05; // chance that something this rare came this soon befo
 const RIVAL: f64 = 5.0; // the best candidate must be this many times less of a coincidence than the next
 const SENT: f64 = 1.25; // two ways in are tried; a connection the device opened itself is less often the cause
 const ASKED: f64 = 5.0;
+const ACCOUNT: f64 = 2.0; // an account that matches is one more thing that could have matched
+const SESSION: f64 = 0.001; // the log itself ties the two together; only a number used twice could mislead
 const OTHER: f64 = 2.0; // once a kind of message is being followed, another kind is one more way in to try
 const PAST: i32 = 3; // how many steps to look past a candidate
 const RUN: f64 = 3600.0; // a device's first message of a run may be this far before the next
@@ -33,6 +35,8 @@ pub struct Candidate {
     pub sure: bool,             // the order is certain, even allowing for the clocks
     pub usual: usize,           // separate happenings of this kind in the logs, this one included
     pub shared: Option<String>, // a rare word in both lines
+    pub session: bool, // the sign-in that opened the very session the lines at the moment are about
+    pub account: Option<String>, // signed in here from there, and is what the lines at the moment are about
     pub chain: Option<u32>,     // the same kind of message reached the sender from here just before
 }
 
@@ -94,6 +98,8 @@ pub struct Tracer<'a> {
     pub names: Names,
     ends: Vec<(u32, u32)>,                 // the two devices of every link
     at: Vec<Vec<(u32, bool)>>,             // device -> its links, and whether it opened them
+    accounts: HashMap<(usize, u32), String>,
+    sessions: super::sessions::Sessions,
     writer: HashMap<u32, usize>,           // device -> its own log
     span: f64,
     bursts: Vec<Bursts>,
@@ -124,7 +130,7 @@ fn shape(raw: &[u8]) -> String {
 
 impl<'a> Tracer<'a> {
     pub fn new(found: Found, logs: &'a [Log], placed: &'a Placed) -> Self {
-        let Found { links, mut names, own, .. } = found;
+        let Found { links, mut names, own, accounts, sessions, .. } = found;
         let ends: Vec<(u32, u32)> = links.iter().map(|x| (names.who(x.src, x.t), names.who(x.dst, x.t))).collect();
         let (start, end) = (links.first().map_or(0.0, |x| x.t), links.last().map_or(0.0, |x| x.t));
         let writer = own.iter().enumerate().filter_map(|(n, ip)| ip.map(|ip| (names.who(ip, end), n))).collect();
@@ -133,7 +139,7 @@ impl<'a> Tracer<'a> {
             at[ends[i].1 as usize].push((i as u32, false));
             at[ends[i].0 as usize].push((i as u32, true));
         }
-        let mut t = Tracer { logs, placed, links, names, ends, at, writer, span: (end - start).max(1.0), bursts: Vec::new(), once: Vec::new() };
+        let mut t = Tracer { logs, placed, links, names, ends, at, accounts, sessions, writer, span: (end - start).max(1.0), bursts: Vec::new(), once: Vec::new() };
         t.bursts = (0..t.at.len()).map(|d| t.count(d as u32)).collect();
         for d in 0..t.at.len() {
             for &(i, pulled) in &t.at[d] {
@@ -206,7 +212,7 @@ impl<'a> Tracer<'a> {
             let e = self.event(l);
             for w in e.words {
                 let t = w.text(e);
-                if t.bytes().any(|c| c.is_ascii_alphabetic()) {
+                if t.bytes().any(|c| c.is_ascii_alphabetic()) && !w.names_detail(e) && !matches!(t.as_str(), "true" | "false" | "tcp" | "udp") {
                     tell.insert(w.hash, t);
                 }
             }
@@ -225,6 +231,11 @@ impl<'a> Tracer<'a> {
                 }
             }
         }
+        // the account at work here, and how many of the connections to and from here were in its name
+        let account = m.lines.iter().find_map(|l| self.accounts.get(l));
+        let signed = |x: &Link| account.is_some_and(|a| x.seen.iter().chain(&x.more).any(|s| self.accounts.get(s) == Some(a)));
+        let by_account = here.iter().filter(|h| signed(&self.links[h.0 as usize])).count();
+        let behind = self.sessions.behind(&m.lines);
         let kinds = sums(&b.sizes);
         let mut shares: HashMap<(Option<u16>, u32), f64> = HashMap::new();
         let mut best: Vec<Candidate> = Vec::new();
@@ -256,13 +267,21 @@ impl<'a> Tracer<'a> {
             } else if !ports.is_empty() {
                 p *= OTHER;
             }
-            let word = common(x).into_iter().min_by(|a, b| having[a].cmp(&having[b]).then_with(|| tell[a].cmp(&tell[b])));
+            let name = account.filter(|_| !pulled && signed(x));
+            if name.is_some() {
+                p *= (ACCOUNT * by_account as f64 / here.len() as f64).min(1.0);
+            }
+            let word = common(x).into_iter().filter(|w| name.is_none_or(|a| !tell[w].to_lowercase().contains(a.as_str()))).min_by(|a, b| having[a].cmp(&having[b]).then_with(|| tell[a].cmp(&tell[b])));
             let shared = word.and_then(|w| {
                 let share = ((tell.len() * having[&w]) as f64 / here.len() as f64).min(1.0);
                 p *= share;
                 (share < 0.2).then(|| tell[&w].clone())
             });
-            let c = Candidate { link: i, other, pulled, chance: p.min(1.0), before, sure: o > 0, usual, shared, chain: None };
+            let session = !pulled && x.seen.iter().chain(&x.more).any(|s| behind.contains(s));
+            if session {
+                p *= SESSION;
+            }
+            let c = Candidate { link: i, other, pulled, chance: p.min(1.0), before, sure: o > 0, usual, shared, session, account: name.cloned(), chain: None };
             match place.get(&other) {
                 None => {
                     place.insert(other, best.len());
@@ -454,11 +473,11 @@ mod tests {
     /// The devices on the trail back from "v", with only these connections in the logs: from, to, port, time.
     fn trail(all: &[(&str, &str, u16, f64)], t: f64) -> Vec<String> {
         let mut names = Names::default();
-        let mut links: Vec<Link> = all.iter().map(|&(a, b, port, t)| Link { src: names.id(a), dst: names.id(b), dport: Some(port), t, err: 1.0, seen: Vec::new(), stopped: false }).collect();
+        let mut links: Vec<Link> = all.iter().map(|&(a, b, port, t)| Link { src: names.id(a), dst: names.id(b), dport: Some(port), t, err: 1.0, seen: Vec::new(), more: Vec::new(), stopped: false }).collect();
         links.sort_by(|a, b| a.t.total_cmp(&b.t));
         let device = names.id("v");
         let placed = Placed::new();
-        let tr = Tracer::new(Found { links, names, own: Vec::new(), guessed: Vec::new(), homeless: Vec::new(), unplaced: 0 }, &[], &placed);
+        let tr = Tracer::new(Found { links, names, own: Vec::new(), guessed: Vec::new(), homeless: Vec::new(), unplaced: 0, accounts: HashMap::new(), sessions: Default::default() }, &[], &placed);
         let (steps, _) = tr.back(Moment { device, t, err: 0.0, lines: Vec::new(), link: None });
         steps.iter().map(|s| tr.names.name(s.moment.device).to_string()).collect()
     }

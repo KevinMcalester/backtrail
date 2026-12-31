@@ -53,6 +53,12 @@ fn tell(tr: &Tracer, c: &Candidate, device: u32, out: &mut String) {
     let _ = writeln!(out, "       {} before{}; {} in these logs; coincidence: {}", amount(c.before),
         if c.sure { "" } else { " (too close for the clocks to be sure of the order)" },
         if c.usual == 1 { if same > 1 { format!("the only time, a burst of {same},") } else { "the only time".into() } } else { format!("{} separate times", c.usual) }, chance(c.chance));
+    if c.session {
+        let _ = writeln!(out, "       what happened on {d} ran in the very session that this sign-in opened");
+    }
+    if let Some(a) = &c.account {
+        let _ = writeln!(out, "       the account {a} signed in from there, and it is the account in the lines about {d}");
+    }
     if let Some(w) = &c.shared {
         let _ = writeln!(out, "       both lines mention \"{w}\"");
     }
@@ -136,9 +142,9 @@ fn document(tr: &Tracer, steps: &[Step], end: End, own: &[Option<u32>]) -> Strin
     let list = |v: Vec<String>| format!("[{}]", v.join(", "));
     let cand = |c: &Candidate| {
         let x = &tr.links[c.link as usize];
-        format!("{{\"from\": {}, \"asked_for_by_device\": {}, \"port\": {}, \"utc\": \"{}\", \"seconds_before\": {:.3}, \"order_certain\": {}, \"times_seen\": {}, \"connections\": {}, \"coincidence\": {:e}, \"shared_word\": {}, \"lines\": {{{}}}}}",
+        format!("{{\"from\": {}, \"asked_for_by_device\": {}, \"port\": {}, \"utc\": \"{}\", \"seconds_before\": {:.3}, \"order_certain\": {}, \"times_seen\": {}, \"connections\": {}, \"coincidence\": {:e}, \"shared_word\": {}, \"same_session\": {}, \"account\": {}, \"lines\": {{{}}}}}",
             name(c.other), c.pulled, x.dport.map_or("null".into(), |p| p.to_string()), when(x.t), c.before, c.sure, c.usual, tr.same(c.link), c.chance,
-            c.shared.as_ref().map_or("null".into(), |w| text(w)),
+            c.shared.as_ref().map_or("null".into(), |w| text(w)), c.session, c.account.as_ref().map_or("null".into(), |w| text(w)),
             x.seen.iter().map(|&s| format!("{}: {}", text(&tr.logs[s.0].name), tr.event(s).line)).collect::<Vec<_>>().join(", "))
     };
     let step = |s: &Step| format!("\n    {{\"device\": {}, \"utc\": \"{}\", \"plus_minus_s\": {:.3}, \"chosen\": {}, \"candidates\": {}}}", name(s.moment.device),

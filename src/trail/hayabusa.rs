@@ -190,7 +190,7 @@ pub fn split(log: Log, table: &Table) -> Split {
 pub fn addresses(homes: &[(String, String)]) -> HashMap<String, String> {
     let mut count = HashMap::<(&str, &str), usize>::new();
     let (mut by_name, mut by_ip) = (HashMap::<&str, usize>::new(), HashMap::<&str, usize>::new());
-    for (n, ip) in homes {
+    for (n, ip) in homes.iter().filter(|h| !h.1.starts_with("fe80:")) {
         *count.entry((n, ip)).or_default() += 1;
         *by_name.entry(n).or_default() += 1;
         *by_ip.entry(ip).or_default() += 1;
