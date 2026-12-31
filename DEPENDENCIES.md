@@ -5,7 +5,6 @@ It uses no outside Rust crates, only Rust's own standard library. `Cargo.lock` l
 ## To run it
 
 - The program, one file. It needs no other program, no service and no internet connection.
-- On Windows, a build made the usual way also needs `VCRUNTIME140.dll`, from Microsoft's Visual C++ runtime. Many computers already have it.
 - [Hayabusa](https://github.com/Yamato-Security/hayabusa), only if you want to turn Windows event logs into a timeline first. It is a separate program, and backtrail never starts it.
 
 ## To install it with `install.sh` (Linux and macOS)

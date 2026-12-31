@@ -98,30 +98,32 @@ What it needs to run, build and test is in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## How often is it right?
 
-**Trail, recorded traffic.** Two recordings of half an hour from a small private test office, not used while building it:
+These are for version 0.3.0. None of the cases below were used while building it, except where it says so.
+
+**Real Windows logs.** 18 recorded cases from [Security Datasets](https://github.com/OTRF/Security-Datasets), a public collection, where one computer reached another: it named the right one in 14, stopped without a name in 3, and 1 had no usable line. It never named a wrong one. In a longer recording of four computers it led to the right one for both problems tried. In another, used while building it, it followed the problem through two computers to the program it began with. All of these come from small test labs, so if you try it on something bigger, please tell me how it went.
+
+**Trail, recorded traffic.** Three recordings (half an hour to 3 hours) from a small private test office:
 
 | | |
 |---|---|
-| 200 random moments when nothing was wrong | blamed nobody |
-| 100 planted trails of three connections, on a port not used there | found the start in 48, stopped early but on the trail in 52 |
-| 100 planted trails on the busiest port | found the start in 28, stopped early but on the trail in 70, wrong device in 2 |
+| 198 random moments when nothing was wrong | blamed nobody |
+| 99 planted trails of three connections, on a port not used there | found the start in 68, stopped early but on the trail in 31 |
+| 99 planted trails on a busy port | found the start in 22, stopped early but on the trail in 76, wrong device in 1 |
 
-Longer logs help. On a recording of 4.6 hours, which was used while building it, it found the start in 14 of 15 and 12 of 15.
+**Trail, made-up offices.** 360 cases with known answers: 290 right, 11 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 27 of 40. In the 40 cases where nothing had sent the problem, it blamed nobody.
 
-**Trail, made-up offices.** 360 new cases with known answers: 249 right, 20 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 18 of 40.
+**Changes.** In made-up logs of a day, the planted change was at the top every time. In 3 hours of recorded traffic it was at the top in 12 of 20 tries, and at 20 quiet moments it said nothing. It needs that history: in recordings of an hour or less it found 6 of 40, and at 11 of 40 quiet moments it listed something that meant nothing.
 
-**Changes.** In made-up logs of a day, the planted change was in the top three every time. On recorded traffic it was in the top three in 23 of 30 tries, and at 6 of 30 quiet moments it listed something that meant nothing.
+**Holes.** The same three recordings: no false claims on the whole logs, and 34 of 35 stretches of ten or more lines cut out of a device's log were found. Two shorter ones were not. In made-up silences it told every planted connection and every new kind of line (20 of 20 each), with 3 remarks that meant nothing.
 
-**Holes.** Three recordings (half an hour to 5 hours) from the same test office, not used while building it: no false claims on the whole logs, and all 50 stretches cut out of a device's log were found. In a fourth, a flood test with 27,000 records in 12 minutes, most clocks could not be compared and it found only 1 of 6.
-
-**Windows.** Only tested on made-up timelines so far, in Hayabusa's format. It found the start of all 20 trails, also with clocks 2 minutes apart. With a firewall log and clocks up to an hour apart it found 11 and stopped early in 9. It never named a wrong computer. If you try it on a real timeline, please tell me how it went.
+**Windows timelines.** Made-up ones, in Hayabusa's format: it found the start of all 20 trails, also with clocks 2 minutes apart. With a firewall log and clocks up to an hour apart it found 11 and stopped early in 9. It never named a wrong computer.
 
 Try it on your own records with `tests/real_trail.py`, `tests/real_changed.py` and `tests/real_missing.py`.
 
 ## What it can't do
 
 - It can't see what no log wrote down. A step through a device without logs, or a USB stick, ends the trail.
-- Trails that wait for hours between steps stop early about half the time. So do trails through a server that gets the same kind of connection all day.
+- Trails that wait for hours between steps stop early about a third of the time. Trails through a server that gets the same kind of connection all day mostly do. A trail that uses a different kind of connection at every step is also harder to follow.
 - A person who types believable fake lines into a log without touching the clock will not be noticed.
 - The clocks need logs that share something: an address, a port, a name.
 - It gives leads to check, not proof. Don't accuse anyone because of it.

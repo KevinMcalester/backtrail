@@ -1,19 +1,559 @@
 <!DOCTYPE html><!-- backtrail report -->
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Where it started: PC-11 (10.0.2.11)</title><style>
-:root{color-scheme:light}
-*{box-sizing:border-box;margin:0}
-body{font:15px/1.45 system-ui,'Segoe UI',Roboto,sans-serif;color:#1c2326;background:#fff;max-width:760px;margin:0 auto;padding:32px 24px}
-h1{font-size:26px;line-height:1.2;margin-bottom:6px}
-h2{font-size:16px;margin:22px 0 8px;padding-top:12px;border-top:1px solid #c9d1d4}
-.when,.src{color:#4c5a60;font-size:13px}
-.answer{font-size:18px;line-height:1.4;margin:14px 0 4px}
-ol,ul{padding-left:20px}
-li{margin:0 0 8px;overflow-wrap:anywhere}
-ol.trail{list-style:none;padding:0}
-ol.trail li{display:grid;grid-template-columns:150px 1fr;gap:12px;margin-bottom:10px}
-ol.trail .when{padding-top:2px;font-variant-numeric:tabular-nums}
-code{font:12.5px/1.4 ui-monospace,Consolas,monospace;color:#33434a;overflow-wrap:anywhere}
-footer{margin-top:22px;padding-top:12px;border-top:1px solid #c9d1d4;color:#4c5a60;font-size:13px}
-@media(max-width:520px){ol.trail li{grid-template-columns:1fr;gap:0}}
-@media print{@page{size:auto;margin:13mm}body{font-size:10.5pt;padding:0;max-width:none}h1{font-size:18pt}.answer{font-size:13pt}h2{margin:10pt 0 5pt;padding-top:7pt}li{margin-bottom:4pt;break-inside:avoid}ol.trail li{margin-bottom:5pt}}
-</style></head><body><h1>Where did it start?</h1><p class="when">Problem noticed on PC-17 (10.0.2.17) at 2026-06-01 05:07:58 UTC</p><p class="answer">Most likely on PC-11 (10.0.2.11), around 2026-06-01 04:42:07 UTC. It is the earliest device these logs lead to.</p><p>Chance that the weakest step is a coincidence: about 1 in 139.</p><h2>What happened, in order</h2><ol class="trail"><li><span class="when">2026-06-01 04:42:07</span><span>PC-11 (10.0.2.11) connected to PC-18 (10.0.2.18) on port 3389<br><span class="src">PC-18 line 1181. Chance that this is a coincidence: about 1 in 139</span></span></li><li><span class="when">2026-06-01 04:52:49</span><span>PC-18 (10.0.2.18) connected to PC-16 (10.0.2.16) on port 3389<br><span class="src">PC-16 line 1230. Chance that this is a coincidence: about 1 in 838</span></span></li><li><span class="when">2026-06-01 05:04:46</span><span>PC-16 (10.0.2.16) connected to PC-17 (10.0.2.17) on port 3389<br><span class="src">PC-17 line 1281. Chance that this is a coincidence: less than 1 in 1000</span></span></li><li><span class="when">2026-06-01 05:07:58</span><span>Problem noticed on PC-17 (10.0.2.17)</span></li></ol><h2>What was new on PC-11 (10.0.2.11) around then</h2><ul><li>2026-06-01 04:41:26: Cmdline C:\Tools\sync-helper.exe --password (hidden) is new here; the 21 earlier lines like this said C:\Apps\notes.exe, C:\Apps\mail.exe, C:\Apps\sheet.exe (40.9 s before)<br><code>Proc Exec | Cmdline: C:\Tools\sync-helper.exe --password (hidden) ¦ User: helpdesk ¦ PID: 7719</code> <span class="src">PC-11 line 1180</span></li></ul><h2>What to do next</h2><ul><li>Look at PC-11 (10.0.2.11) first, at what was running and who was signed in around 2026-06-01 04:42:07 UTC.</li></ul><footer>Based on timeline.csv. Where clocks disagreed and it could be measured, the times above are corrected. New or unusual does not mean wrong. This is a lead to check, not proof against a person or a device. Log lines can hold private details, so read this page before you pass it on. Made with backtrail.</footer></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Backtrail: PC-11 (10.0.2.11)</title><style>
+:root {
+    color-scheme: light;
+    --ink: #182d32;
+    --muted: #496166;
+    --line: #d2dcda;
+    --accent: #00685e;
+    --warm: #963b1c;
+    --paper: #fff;
+    --soft: #f0f5f3;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #eef2f1;
+    color: var(--ink);
+    font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
+    overflow-wrap: anywhere;
+}
+
+main {
+    max-width: 1050px;
+    margin: 32px auto;
+    padding: 40px 48px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+}
+
+h1, h2, h3, p, figure, ol, ul {
+    margin: 0;
+}
+
+h1, h2, h3, strong, b {
+    font-weight: 650;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: 15px;
+    border-bottom: 2px solid var(--ink);
+}
+
+.brand {
+    font-size: 23px;
+    font-weight: 750;
+    letter-spacing: -.8px;
+}
+
+.eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+h1 {
+    margin: 28px 0 8px;
+    font-size: clamp(25px, 4vw, 34px);
+    line-height: 1.18;
+    letter-spacing: -.8px;
+}
+
+h2 {
+    font-size: 20px;
+    line-height: 1.3;
+    letter-spacing: -.3px;
+}
+
+h3 {
+    font-size: 16px;
+    line-height: 1.35;
+}
+
+.when, .src, small, footer, figcaption p {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.when, .axis, .row, .stamp {
+    font-variant-numeric: tabular-nums;
+}
+
+.summary {
+    margin-top: 20px;
+    padding: 19px 22px;
+    background: var(--soft);
+    border-left: 4px solid var(--accent);
+}
+
+.answer {
+    max-width: 72ch;
+    font-size: 19px;
+    line-height: 1.45;
+    font-weight: 600;
+}
+
+.trust {
+    margin-top: 10px;
+}
+
+.caution {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+figure {
+    margin-top: 32px;
+    border: 1px solid var(--line);
+}
+
+figcaption {
+    padding: 20px 20px 15px;
+}
+
+figcaption p {
+    margin-top: 6px;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: minmax(145px, 24%) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+    padding: 14px 20px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+}
+
+.row > div {
+    min-width: 0;
+}
+
+.row strong {
+    display: block;
+    font-size: 15px;
+}
+
+.row small {
+    display: block;
+    margin-top: 4px;
+}
+
+.row p {
+    margin-top: 4px;
+}
+
+.row svg {
+    display: block;
+    width: 100%;
+    height: 46px;
+    color: var(--accent);
+    overflow: hidden;
+}
+
+.row.possible {
+    border-top-style: dashed;
+}
+
+.row.possible svg {
+    color: var(--muted);
+}
+
+.row.possible strong {
+    color: var(--muted);
+}
+
+.row b {
+    color: var(--accent);
+}
+
+.row.scale {
+    background: var(--soft);
+    padding-top: 10px;
+    padding-bottom: 10px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.axis {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 5px 14px;
+    font-size: 12px;
+}
+
+.axis span {
+    max-width: 100%;
+}
+
+.axis span:last-child {
+    margin-left: auto;
+    text-align: right;
+}
+
+.device-number {
+    display: inline-block;
+    margin-right: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.connection {
+    margin-top: 7px;
+    padding-left: 10px;
+    border-left: 2px solid var(--accent);
+}
+
+.possible .connection {
+    border-left: 2px dashed var(--muted);
+}
+
+.row .noticed {
+    margin-top: 7px;
+    color: var(--warm);
+    font-size: 14px;
+}
+
+.row .new {
+    margin-top: 8px;
+    color: var(--warm);
+}
+
+.row .silence {
+    margin-top: 7px;
+    padding-left: 9px;
+    border-left: 2px dotted var(--muted);
+}
+
+section {
+    margin-top: 30px;
+    padding-top: 19px;
+    border-top: 1px solid var(--line);
+}
+
+section h2 {
+    margin-bottom: 14px;
+}
+
+ol, ul {
+    padding-left: 21px;
+}
+
+li {
+    margin-bottom: 12px;
+}
+
+li:last-child {
+    margin-bottom: 0;
+}
+
+li::marker {
+    color: var(--accent);
+    font-weight: 650;
+}
+
+.trail {
+    padding-left: 28px;
+}
+
+.trail li {
+    padding: 0 0 12px 5px;
+    border-bottom: 1px solid var(--line);
+}
+
+.trail li:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.event {
+    display: grid;
+    grid-template-columns: 166px minmax(0, 1fr);
+    gap: 15px;
+}
+
+.event .when {
+    padding-top: 2px;
+}
+
+.src {
+    display: block;
+    margin-top: 3px;
+}
+
+.changes {
+    list-style: none;
+    padding: 0;
+}
+
+.changes li {
+    padding-bottom: 13px;
+    border-bottom: 1px solid var(--line);
+}
+
+.changes li:last-child {
+    border: 0;
+    padding-bottom: 0;
+}
+
+code {
+    display: block;
+    margin-top: 7px;
+    padding: 10px 12px;
+    background: var(--soft);
+    border-left: 2px solid var(--line);
+    color: var(--ink);
+    font: 13px/1.5 ui-monospace, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+footer {
+    margin-top: 32px;
+    padding-top: 17px;
+    border-top: 2px solid var(--ink);
+}
+
+footer p + p {
+    margin-top: 6px;
+}
+
+@media (max-width: 760px) {
+    main {
+        margin: 0;
+        padding: 26px 22px;
+        border: 0;
+    }
+
+    .row {
+        grid-template-columns: minmax(125px, 27%) minmax(0, 1fr);
+        gap: 14px;
+        padding: 14px;
+    }
+
+    figcaption {
+        padding: 16px 14px;
+    }
+
+    .event {
+        grid-template-columns: 1fr;
+        gap: 3px;
+    }
+}
+
+@media (max-width: 560px) {
+    body {
+        font-size: 14px;
+    }
+
+    main {
+        padding: 20px 15px;
+    }
+
+    h1 {
+        margin-top: 22px;
+    }
+
+    h2 {
+        font-size: 19px;
+    }
+
+    .summary {
+        padding: 15px;
+    }
+
+    .answer {
+        font-size: 17px;
+    }
+
+    .row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .row.scale > b {
+        display: none;
+    }
+
+    .row svg {
+        height: 42px;
+    }
+
+    .row strong {
+        font-size: 15px;
+    }
+
+    .axis {
+        font-size: 11px;
+    }
+
+    figure, section {
+        margin-top: 24px;
+    }
+
+    code {
+        font-size: 12px;
+    }
+}
+
+@media print {
+    @page {
+        size: auto;
+        margin: 12mm;
+    }
+
+    :root {
+        --ink: #000;
+        --muted: #333;
+        --accent: #000;
+        --warm: #000;
+        --line: #aaa;
+        --paper: #fff;
+        --soft: #fff;
+    }
+
+    body {
+        background: #fff;
+        font-size: 10pt;
+    }
+
+    main {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    header {
+        padding-bottom: 6pt;
+    }
+
+    .brand {
+        font-size: 15pt;
+    }
+
+    h1 {
+        margin: 12pt 0 4pt;
+        font-size: 19pt;
+    }
+
+    h2 {
+        font-size: 13pt;
+    }
+
+    .summary {
+        margin-top: 8pt;
+        padding: 8pt 10pt;
+        border: 1px solid #777;
+        border-left: 3px solid #000;
+    }
+
+    .answer {
+        font-size: 12pt;
+    }
+
+    .trust, .caution {
+        margin-top: 4pt;
+    }
+
+    figure, section, footer {
+        margin-top: 13pt;
+    }
+
+    figcaption {
+        padding: 8pt;
+    }
+
+    figcaption p {
+        margin-top: 3pt;
+    }
+
+    .row {
+        grid-template-columns: 25% minmax(0, 1fr);
+        gap: 10pt;
+        padding: 6pt 8pt;
+        font-size: 9pt;
+        break-inside: avoid;
+    }
+
+    .row.scale {
+        padding: 5pt 8pt;
+    }
+
+    .row.scale > b {
+        display: block;
+    }
+
+    .row svg {
+        height: 28pt;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+
+    .row strong, .row .noticed {
+        font-size: 10pt;
+    }
+
+    .row p, .row small {
+        margin-top: 2pt;
+    }
+
+    .when, .src, small, footer, figcaption p, .axis {
+        font-size: 8.5pt;
+    }
+
+    section {
+        padding-top: 8pt;
+    }
+
+    section h2 {
+        margin-bottom: 6pt;
+    }
+
+    h1, h2, h3, figcaption, .scale {
+        break-after: avoid;
+    }
+
+    li, .summary, header {
+        break-inside: avoid;
+    }
+
+    li {
+        margin-bottom: 5pt;
+    }
+
+    .event {
+        grid-template-columns: 120pt minmax(0, 1fr);
+        gap: 8pt;
+    }
+
+    .trail li, .changes li {
+        padding-bottom: 5pt;
+    }
+
+    code {
+        padding: 4pt 6pt;
+        font-size: 8pt;
+        border: 1px solid #aaa;
+    }
+
+    footer {
+        padding-top: 7pt;
+    }
+}
+</style></head><body><main><header><span class="brand">backtrail</span><span class="eyebrow">Network report</span></header><h1>Where might it have started?</h1><p class="when">Problem noticed on <bdi>PC-17 (10.0.2.17)</bdi> at 2026-06-01 05:07:58 UTC</p><div class="summary"><p class="answer">Most likely on PC-11 (10.0.2.11), around 2026-06-01 04:42:07 UTC. It is the earliest device these logs lead to.</p><p class="trust">Chance that the weakest step is a coincidence: less than 1 in 1000.</p><p class="caution">This is a lead to check, not proof.</p></div><figure aria-labelledby="route" aria-describedby="route-description"><figcaption><h2 id="route">The trail in UTC</h2><p id="route-description">The trail leads back to <bdi>PC-11 (10.0.2.11)</bdi>. The problem was noticed on <bdi>PC-17 (10.0.2.17)</bdi>. Read down for the route and across for time.</p><p>Every row uses the same time scale. A thick line shows the wait on a device. An arrow points to the next device. A square marks when the problem was noticed. Brackets show time uncertainty where it is known.</p><p>Bars show how much each device’s own log wrote. Diamonds mark something new.</p></figcaption><div class="row scale"><b>Device and clock</b><div class="axis"><span>2026-06-01 04:40:22</span><span>2026-06-01 05:09:02</span></div></div><div class="row trail-row"><div><strong><span class="device-number">01</span><bdi>PC-11 (10.0.2.11)</bdi></strong><small>clock fits</small><small>Earliest device found</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q0" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M27.40 44v-8.36h4.60v8.36z" fill="#768486"/><path d="M108.60 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M387.00 44v-8.36h4.60v8.36z" fill="#768486"/><path d="M566.80 44v-8.36h4.60v8.36z" fill="#768486"/><path d="M10.00 6H146.46 M10.00 1v10 M146.46 1v10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M45.31 23H45.31" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="45.31" cy="23" r="5" fill="currentColor"/><path d="M31.48 1l7 7 -7 7 -7 -7z" fill="#963b1c" stroke="white" stroke-width="1"/></svg><p>Earliest time found · <span class="stamp">2026-06-01 04:42:07</span></p><div class="connection"><p><b>To 02 · <bdi>PC-18 (10.0.2.18)</bdi></b></p><p>2026-06-01 04:42:07 UTC: PC-11 (10.0.2.11) connected to PC-18 (10.0.2.18) port 3389</p><small>Time within ±5 min</small></div><p class="new">◆ New · 2026-06-01 04:41:26 · Cmdline C:\Tools\sync-helper.exe --password (hidden) is new here; the 21 earlier lines like this said C:\Apps\notes.exe, C:\Apps\mail.exe, C:\Apps\sheet.exe (40.9 s before)</p></div></div><div class="row trail-row"><div><strong><span class="device-number">02</span><bdi>PC-18 (10.0.2.18)</bdi></strong><small>clock fits</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q1" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M44.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M497.20 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M160.78 6H363.08 M160.78 1v10 M363.08 1v10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M45.31 23H261.93" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="45.31" cy="23" r="5" fill="currentColor"/><path d="M261.93 17v12m-7 -5l7 7 7 -7" stroke="currentColor" stroke-width="3" fill="none"/></svg><p>Reached <span class="stamp">2026-06-01 04:42:07</span> · <b>10 min 42 s before it went on</b></p><div class="connection"><p><b>To 03 · <bdi>PC-16 (10.0.2.16)</bdi></b></p><p>2026-06-01 04:52:49 UTC: PC-18 (10.0.2.18) connected to PC-16 (10.0.2.16) port 3389</p><small>Time within ±5 min</small></div></div></div><div class="row trail-row"><div><strong><span class="device-number">03</span><bdi>PC-16 (10.0.2.16)</bdi></strong><small>clock fits</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q2" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M21.60 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M259.40 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M421.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M402.58 6H590.00 M402.58 1v10 M590.00 1v10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M261.93 23H503.73" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="261.93" cy="23" r="5" fill="currentColor"/><path d="M503.73 17v12m-7 -5l7 7 7 -7" stroke="currentColor" stroke-width="3" fill="none"/></svg><p>Reached <span class="stamp">2026-06-01 04:52:49</span> · <b>11 min 57 s before it went on</b></p><div class="connection"><p><b>To 04 · <bdi>PC-17 (10.0.2.17)</bdi></b></p><p>2026-06-01 05:04:46 UTC: PC-16 (10.0.2.16) connected to PC-17 (10.0.2.17) port 3389</p><small>Time within ±5 min</small></div></div></div><div class="row trail-row"><div><strong><span class="device-number">04</span><bdi>PC-17 (10.0.2.17)</bdi></strong><small>clock fits</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q3" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M79.60 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M108.60 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M300.00 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M392.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M450.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M503.00 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M566.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M503.73 23H568.52" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="503.73" cy="23" r="5" fill="currentColor"/><rect x="561.52" y="16" width="14" height="14" fill="#963b1c" stroke="#182d32" stroke-width="1"/></svg><p>Reached <span class="stamp">2026-06-01 05:04:46</span> · <b>3 min 12 s before the problem</b></p><strong class="noticed">■ Problem noticed · 2026-06-01 05:07:58 UTC</strong></div></div></figure><section><h2>What happened, in order</h2><ol class="trail"><li><div class="event"><span class="when">2026-06-01 04:42:07 UTC</span><div>PC-11 (10.0.2.11) connected to PC-18 (10.0.2.18) on port 3389<span class="src">PC-18 line 1181. Chance that this is a coincidence: less than 1 in 1000</span></div></div></li><li><div class="event"><span class="when">2026-06-01 04:52:49 UTC</span><div>PC-18 (10.0.2.18) connected to PC-16 (10.0.2.16) on port 3389<span class="src">PC-16 line 1230. Chance that this is a coincidence: less than 1 in 1000</span></div></div></li><li><div class="event"><span class="when">2026-06-01 05:04:46 UTC</span><div>PC-16 (10.0.2.16) connected to PC-17 (10.0.2.17) on port 3389<span class="src">PC-17 line 1281. Chance that this is a coincidence: less than 1 in 1000</span></div></div></li><li><div class="event"><span class="when">2026-06-01 05:07:58 UTC</span><div><strong>Problem noticed on <bdi>PC-17 (10.0.2.17)</bdi></strong></div></div></li></ol></section><section><h2>What was new on <bdi>PC-11 (10.0.2.11)</bdi> around then</h2><ul class="changes"><li><span class="when">2026-06-01 04:41:26 UTC</span><h3>Cmdline C:\Tools\sync-helper.exe --password (hidden) is new here; the 21 earlier lines like this said C:\Apps\notes.exe, C:\Apps\mail.exe, C:\Apps\sheet.exe (40.9 s before)</h3><code>Proc Exec | Cmdline: C:\Tools\sync-helper.exe --password (hidden) ¦ User: helpdesk ¦ PID: 7719</code><span class="src">PC-11 line 1180</span></li></ul></section><section><h2>What to do next</h2><ul><li>Look at PC-11 (10.0.2.11) first, at what was running and who was signed in around 2026-06-01 04:42:07 UTC.</li></ul></section><footer><p><strong>Based on timeline.csv</strong></p><p>Where clocks disagreed and it could be measured, the times above are corrected.</p><p>New or unusual does not mean wrong. This is a lead to check, not proof against a person or a device.</p><p>Log lines can hold private details, so read this page before you pass it on.</p><p>Made with backtrail.</p></footer></main></body></html>
