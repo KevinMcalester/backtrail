@@ -9,6 +9,7 @@ pub const WINDOW: f64 = 2.0;
 const MAX_PAIRS: usize = 60_000;
 const MAX_COMMON: u64 = 2_500;
 const MIN_MOMENTS: usize = 5;
+const FIRM: usize = 10; // with fewer moments than this there must be no second answer at all
 const BEAT: f64 = 2.0;
 const MOMENT: f64 = 10.0;
 const PLACES: usize = 200;
@@ -711,8 +712,9 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
         return unknown("too few moments agree on any one difference");
     }
     let (mut segments, mut used, mut doubt) = (Vec::<Segment>::new(), Vec::new(), String::new());
-    let runs = stretches(&found, &points, long);
     let cut = |q: usize, lo: f64, hi: f64| -> Vec<Pair> { points[found[q].1..found[q].2].iter().filter(|p| lo <= p.tb && p.tb < hi).copied().collect() };
+    let firm = |m: usize| m as f64 * long >= FIRM as f64 * MOMENT;
+    let runs = stretches(&found, &points, long);
     let mains: Vec<Vec<Pair>> = runs.iter().map(|&(q, lo, hi)| cut(q, lo, hi)).collect();
     let paired = (distinct(points.iter().map(|p| p.i).collect()) as f64, distinct(points.iter().map(|p| p.j).collect()) as f64);
     let (mut ka, mut kb) = (Kinds::new(a, ia), Kinds::new(b, ib));
@@ -733,14 +735,15 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
             let trusted = (known_a.len() as f64 / paired.0).max(known_b.len() as f64 / paired.1) >= 0.5;
             let r = inside.iter().enumerate().filter(|(x, o)| *x != pick && !o.is_empty())
                 .map(|(_, o)| rival(o, items, (&known_a, &known_b), trusted, long)).max().unwrap_or(0);
-            if m as f64 >= BEAT * r as f64 {
+            let weak = r > 0 && !firm(m);
+            if m as f64 >= BEAT * r as f64 && !weak {
                 chosen = Some((pick, m, r, known_a, known_b));
                 break;
             }
             if first == 0 {
                 first = m;
                 if doubt.is_empty() {
-                    doubt = format!("two answers fit almost equally well ({m} moments against {r}), as happens with things that repeat on a schedule");
+                    doubt = if weak { format!("only {m} moments agree, and another answer has {r}") } else { format!("two answers fit almost equally well ({m} moments against {r}), as happens with things that repeat on a schedule") };
                 }
             }
         }
@@ -819,6 +822,29 @@ mod tests {
 
     fn difference(a: &[Event], b: &[Event]) -> Vec<f64> {
         compare(a, b, &Index::new(a, 1), &Index::new(b, 1), (0, 1), 1).segments.iter().map(|s| s.offset.round()).collect()
+    }
+
+    #[test]
+    fn a_few_moments_need_to_be_the_only_answer() {
+        // both logs name the same thing, the second one so many seconds ahead
+        let logs = |rows: &[(u32, f64)]| -> [Vec<Event>; 2] {
+            let one = |ahead: bool| {
+                let mut v: Vec<Event> = rows.iter().enumerate().map(|(n, (t, by))| Event::made(1e9 + *t as f64 + if ahead { *by } else { 0.0 }, n as u32, "", &format!("job-{n}x"))).collect();
+                v.sort_by(|a, b| a.t.total_cmp(&b.t));
+                v
+            };
+            [one(false), one(true)]
+        };
+        let ask = |rows: &[(u32, f64)]| {
+            let [a, b] = logs(rows);
+            difference(&a, &b)
+        };
+        let main: Vec<(u32, f64)> = (0..30).map(|n| (n * 240 + n * n % 50, 0.0)).collect();
+        let few: Vec<(u32, f64)> = (0..7).map(|n| (7600 + n * 130 + n * n % 50, 302.0)).collect();
+        assert_eq!(ask(&few), [302.0]);
+        assert_eq!(ask(&[&main[..], &few].concat()), [0.0, 302.0]); // a jump that nothing speaks against
+        assert_eq!(ask(&[&main[..], &few, &[(8100, 0.0)]].concat()), [0.0]); // the old difference still shows up
+        assert_eq!(ask(&[&few[..], &[(8100, 0.0), (8200, 0.0), (8300, 0.0)]].concat()), []);
     }
 
     #[test]
