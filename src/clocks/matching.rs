@@ -305,7 +305,8 @@ fn telling(pairs: &[Pair], a: &[Event], b: &[Event], ia: &Index, ib: &Index, thr
 /// How long a moment lasts. In a very busy log an accidental match turns up every ten seconds at any difference, and then
 /// counting such moments says nothing any more. Shorter ones do.
 fn moment_length(pairs: usize, a: &[Event], b: &[Event]) -> f64 {
-    let length = |e: &[Event]| (e[e.len() - 1].t - e[0].t).max(1.0);
+    // without the first and last few lines, which may have a stray date
+    let length = |e: &[Event]| ((e[e.len() - 1 - e.len() / 20].t - e[e.len() / 20].t) / 0.9).max(1.0);
     let by_chance = pairs as f64 * WINDOW / length(a).max(length(b)); // pairs that agree on a wrong difference
     (length(a).min(length(b)) / (8.0 * by_chance)).clamp(1.0, MOMENT)
 }
@@ -345,17 +346,22 @@ impl Boxes {
     }
 }
 
+thread_local!(static BOXES: std::cell::RefCell<Boxes> = std::cell::RefCell::default());
+
 /// Separate moments, counted on both clocks, and never more than there are distinct lines.
 fn moments<'a>(items: impl Iterator<Item = &'a Pair> + Clone, long: f64) -> usize {
-    thread_local!(static BOXES: std::cell::RefCell<Boxes> = std::cell::RefCell::default());
-    let (mut a, mut b, mut any) = (i64::MAX, i64::MAX, false);
+    let (mut a, mut b, mut last, mut n) = (i64::MAX, i64::MAX, i64::MIN, 0);
     for p in items.clone() {
-        a = a.min(moment(p.ta, long));
-        b = b.min(moment(p.tb, long));
-        any = true;
+        let (x, y) = (moment(p.ta, long), moment(p.tb, long));
+        (a, b, last, n) = (a.min(x), b.min(y), last.max(x).max(y), n + 1);
     }
-    if !any {
+    if n == 0 {
         return 0;
+    }
+    // one line dated 0001 or 1970 must not cost a box for every moment since
+    if last.saturating_sub(a.min(b)) > 100_000 + 16 * n {
+        let count = |of: &dyn Fn(&Pair) -> i64| distinct(items.clone().map(of).collect());
+        return count(&|p| moment(p.ta, long)).min(count(&|p| moment(p.tb, long))).min(count(&|p| p.i as i64)).min(count(&|p| p.j as i64));
     }
     BOXES.with_borrow_mut(|x| {
         let one = x.count(items.clone().map(|p| (moment(p.ta, long) - a) as usize));
@@ -813,6 +819,17 @@ mod tests {
 
     fn difference(a: &[Event], b: &[Event]) -> Vec<f64> {
         compare(a, b, &Index::new(a, 1), &Index::new(b, 1), (0, 1), 1).segments.iter().map(|s| s.offset.round()).collect()
+    }
+
+    #[test]
+    fn a_stray_date_costs_nothing() {
+        let far = |ta: f64, i: u32| Pair { diff: 0.0, ta, tb: ta, i, j: i, word: 0, real: 0.0 };
+        let mut pairs: Vec<Pair> = (0..50).map(|n| far(1.7e9 + n as f64 * 10.0, n)).collect();
+        assert_eq!(moments(pairs.iter(), MOMENT), 50);
+        BOXES.with_borrow(|b| assert!(b.ticks.len() < 1000));
+        pairs.push(far(-62_135_596_800.0, 50)); // the year 1
+        assert_eq!(moments(pairs.iter(), MOMENT), 51);
+        BOXES.with_borrow(|b| assert!(b.ticks.len() < 1000));
     }
 
     #[test]
