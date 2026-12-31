@@ -73,7 +73,9 @@ pub fn of(tr: &Tracer, steps: &[Step], end: End, own: &[Option<u32>], quiet: &[(
         p.arrows.push(arrow(c, last.moment.device, (i, first), 0.0, true));
     }
     for (i, s) in steps.iter().rev().enumerate() {
-        let came = s.chosen.as_ref().map_or(s.moment.t, |c| tr.links[c.link as usize].t);
+        // on the first device it began when the oldest program in the chain was started
+        let origin = || tr.programs(steps, steps.len() - 1).last().and_then(|p| tr.placed[p.0.0][p.0.1 as usize]).map_or(s.moment.t, |p| p.0.min(s.moment.t));
+        let came = s.chosen.as_ref().map_or_else(origin, |c| tr.links[c.link as usize].t);
         p.lanes.push(lane(s.moment.device, (came, s.moment.t), false));
         if let Some(c) = &s.chosen {
             let err = steps.get(steps.len() - i).map_or(0.0, |s| s.moment.err);

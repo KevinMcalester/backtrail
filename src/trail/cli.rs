@@ -208,7 +208,13 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
     }).flatten().collect();
     passed.extend(ran(0));
     let weak = last_candidates(steps).first().copied().filter(|c| end == End::Nothing && c.chance <= WEAK);
+    // where the trail ends, the log may still say which program it began with
+    let origin = tr.programs(steps, steps.len() - 1).last().copied();
     let answer = match end {
+        End::Nothing | End::Unseen if weak.is_none() && origin.is_some() => {
+            let (at, program) = origin.expect("checked");
+            format!("Most likely on {d}. What it passed on goes back to {program} there, started at {} UTC.", started(at))
+        }
         End::Tie => format!("The trail leads back to {d}. More than one thing could have reached it, and these logs can't tell which."),
         End::Long => format!("The trail goes back {} devices, to {d}, and may go further.", steps.len()),
         End::Unseen if steps.len() == 1 => format!("The problem was on {d}. These logs never show anything reaching it, so it may have started there or earlier."),
@@ -220,8 +226,8 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
     let weakest = chosen.iter().map(|x| x.1).max_by(|a, b| a.chance.total_cmp(&b.chance));
     let trust = weakest.map_or(String::new(), |c| format!("Chance that the weakest step is a coincidence: {}{}.", chance(c.chance),
         if chosen.iter().all(|x| x.1.sure) { "" } else { ", and for at least one step the clocks are too close to be sure of the order" }));
-    let mut next = vec![match tr.programs(steps, steps.len() - 1).last() {
-        Some(&(at, program)) => format!("Look at {d} first, at {program}, which was started at {} UTC, and at how it got there.", started(at)),
+    let mut next = vec![match origin {
+        Some((at, program)) => format!("Look at {d} first, at {program}, which was started at {} UTC: is it expected there, and who started it?", started(at)),
         None => format!("Look at {d} first, at what was running and who was signed in around {} UTC.", when(last.t)),
     }];
     if let Some(c) = weak {
@@ -243,7 +249,7 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
         next.push(format!("Check {list}{} too: reached by the same kind of connection.", if more.len() > 6 { format!(" and {} more", more.len() - 6) } else { String::new() }));
     }
     let logs = if files.len() > 5 { format!("{} logs", files.len()) } else { files.join(", ") };
-    Story { device: d, when: when(last.t), problem: name(first.device), noticed: when(first.t), answer, trust, steps: passed, next, files: logs, holes: Vec::new(), picture: Default::default() }
+    Story { device: d, when: origin.map_or_else(|| when(last.t), |o| started(o.0).min(when(last.t))), problem: name(first.device), noticed: when(first.t), answer, trust, steps: passed, next, files: logs, holes: Vec::new(), picture: Default::default() }
 }
 
 /// The candidates that are about as likely as the best one.
