@@ -80,6 +80,13 @@ fn report(tr: &Tracer, steps: &[Step], end: End, out: &mut String) {
             let raw: String = crate::changed::settings::clean(&String::from_utf8_lossy(e.raw)).chars().take(150).collect();
             let _ = writeln!(out, "     its own log just before: {raw}  ({} line {})", tr.logs[l.0].name, e.line);
         }
+        let ran = tr.programs(steps, i);
+        if !ran.is_empty() {
+            let _ = writeln!(out, "   What was running there, each started by the next:");
+            for (at, name) in ran {
+                let _ = writeln!(out, "     {}  {name}  ({} line {})", when(tr.placed[at.0][at.1 as usize].map_or(tr.event(at).t, |p| p.0)), tr.logs[at.0].name, tr.event(at).line);
+            }
+        }
         if let Some(c) = &s.chosen {
             let _ = writeln!(out, "   Most likely came from:");
             tell(tr, c, m.device, out);
@@ -181,15 +188,25 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
     let (first, last) = (&steps[0].moment, &steps[steps.len() - 1].moment);
     let d = name(last.device);
     let chosen: Vec<(&Step, &Candidate)> = steps.iter().filter_map(|s| Some((s, s.chosen.as_ref()?))).collect();
-    let passed = chosen.iter().rev().map(|(s, c)| {
+    let started = |at: (usize, u32)| when(tr.placed[at.0][at.1 as usize].map_or(tr.event(at).t, |p| p.0));
+    // what ran on the device that passed it on, oldest first
+    let ran = |i: usize| {
+        let all = tr.programs(steps, i);
+        let (oldest, _) = *all.last()?;
+        let names: Vec<&str> = all.iter().rev().map(|x| x.1).collect();
+        Some(Passed { when: started(oldest), what: format!("On {}: {}", name(steps[i].moment.device), names.join(", which started ")),
+            place: format!("{} line {}. The log itself says which program started which.", tr.logs[oldest.0].name, tr.event(oldest).line) })
+    };
+    let mut passed: Vec<Passed> = chosen.iter().enumerate().rev().flat_map(|(i, (s, c))| {
         let x = &tr.links[c.link as usize];
         let (a, b) = if c.pulled { (s.moment.device, c.other) } else { (c.other, s.moment.device) };
-        Passed {
+        [ran(i + 1), Some(Passed {
             when: when(x.t),
             what: format!("{} connected to {}{}", name(a), name(b), x.dport.map_or(String::new(), |p| format!(" on port {p}"))),
             place: format!("{}. Chance that this is a coincidence: {}", x.seen.iter().map(|&s| format!("{} line {}", tr.logs[s.0].name, tr.event(s).line)).collect::<Vec<_>>().join(", "), chance(c.chance)),
-        }
-    }).collect();
+        })]
+    }).flatten().collect();
+    passed.extend(ran(0));
     let weak = last_candidates(steps).first().copied().filter(|c| end == End::Nothing && c.chance <= WEAK);
     let answer = match end {
         End::Tie => format!("The trail leads back to {d}. More than one thing could have reached it, and these logs can't tell which."),
@@ -203,7 +220,10 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
     let weakest = chosen.iter().map(|x| x.1).max_by(|a, b| a.chance.total_cmp(&b.chance));
     let trust = weakest.map_or(String::new(), |c| format!("Chance that the weakest step is a coincidence: {}{}.", chance(c.chance),
         if chosen.iter().all(|x| x.1.sure) { "" } else { ", and for at least one step the clocks are too close to be sure of the order" }));
-    let mut next = vec![format!("Look at {d} first, at what was running and who was signed in around {} UTC.", when(last.t))];
+    let mut next = vec![match tr.programs(steps, steps.len() - 1).last() {
+        Some(&(at, program)) => format!("Look at {d} first, at {program}, which was started at {} UTC, and at how it got there.", started(at)),
+        None => format!("Look at {d} first, at what was running and who was signed in around {} UTC.", when(last.t)),
+    }];
     if let Some(c) = weak {
         next.push(format!("Check {} too. The connection between them is a weak lead: in tests on made-up logs about half of those were right.", name(c.other)));
     }

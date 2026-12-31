@@ -10,6 +10,7 @@ const SENT: f64 = 1.25; // two ways in are tried; a connection the device opened
 const ASKED: f64 = 5.0;
 const ACCOUNT: f64 = 2.0; // an account that matches is one more thing that could have matched
 const SESSION: f64 = 0.001; // the log itself ties the two together; only a number used twice could mislead
+const BEFORE: f64 = 600.0; // seconds: a program that names the next device may have started this long before it connected
 const OTHER: f64 = 2.0; // once a kind of message is being followed, another kind is one more way in to try
 const PAST: i32 = 3; // how many steps to look past a candidate
 const RUN: f64 = 3600.0; // a device's first message of a run may be this far before the next
@@ -429,6 +430,26 @@ impl<'a> Tracer<'a> {
             m = next;
         }
         (steps, End::Long)
+    }
+
+    /// What was running on the device of one step: the program that passed it on, and the ones that started that, newest first.
+    pub fn programs(&self, steps: &[Step], i: usize) -> Vec<(super::sessions::At, &str)> {
+        let me = steps[i].moment.device;
+        let Some(&n) = self.writer.get(&me) else { return Vec::new() };
+        let own = |all: &mut dyn Iterator<Item = &(usize, u32)>| all.filter(|s| s.0 == n).copied().collect::<Vec<_>>();
+        if i == 0 {
+            return self.sessions.chain(&own(&mut steps[0].moment.lines.iter()));
+        }
+        let Some(c) = &steps[i - 1].chosen else { return Vec::new() };
+        let x = &self.links[c.link as usize];
+        let first = self.sessions.chain(&own(&mut x.seen.iter().chain(&x.more)));
+        if !first.is_empty() {
+            return first;
+        }
+        let to = self.names.name(steps[i - 1].moment.device);
+        let names: Vec<&str> = to.split([' ', '(', ')']).filter(|p| !p.is_empty()).collect();
+        let about = |s: super::sessions::At| s.0 == n && self.placed[s.0][s.1 as usize].is_some_and(|p| p.0 > x.t - BEFORE && p.0 < x.t + x.err + p.1 + 5.0);
+        self.sessions.naming(&names, about)
     }
 
     /// Other devices the same kind of message reached afterwards, from any device on the trail.

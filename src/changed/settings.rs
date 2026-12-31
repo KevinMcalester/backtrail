@@ -103,6 +103,8 @@ pub fn clean(text: &str) -> String {
     let words: Vec<String> = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).map(String::from).collect();
     let c: Vec<char> = words.join(" ").chars().collect();
     let secret = |k: &str| hide(k, "x") != "x" || ["authorization", "cookie", "bearer"].iter().any(|w| k.to_ascii_lowercase().contains(w));
+    // "psexec PC -u ann -p secret": next to a user name, -p is no port
+    let login = words.iter().any(|w| w.eq_ignore_ascii_case("-u") || w.to_lowercase().contains("psexec"));
     let named = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/');
     let sql = words.iter().any(|w| w.contains("mysql") || w.contains("mariadb") || w.contains("sshpass"));
     let (mut out, mut i) = (String::new(), 0);
@@ -128,12 +130,13 @@ pub fn clean(text: &str) -> String {
         i = end;
         let quote = usize::from(matches!(c.get(end), Some('"' | '\'')));
         let sign = matches!(c.get(end + quote), Some('=' | ':'));
+        let short = login && name.eq_ignore_ascii_case("-p") && c.get(end) == Some(&' ') && !matches!(c.get(end + 1), Some('-') | None);
         let flag = name.starts_with('-') || name.eq_ignore_ascii_case("bearer");
         if sql && name.starts_with("-p") && name.len() > 2 && !name.starts_with("-pa") {
             out.truncate(out.len() - name.len() + 2);
             out += "(hidden)";
             i = value_end(&c, end);
-        } else if (secret(&name) && (sign || (flag && c.get(end) == Some(&' ')))) || (name.eq_ignore_ascii_case("/p") && sign) {
+        } else if short || (secret(&name) && (sign || (flag && c.get(end) == Some(&' ')))) || (name.eq_ignore_ascii_case("/p") && sign) {
             let mut from = if sign { end + quote + 1 } else { end };
             while c.get(from) == Some(&' ') {
                 from += 1;
@@ -203,6 +206,7 @@ mod tests {
             ("tool --password X -v", "tool --password (hidden) -v"), ("Password: X", "Password: (hidden)"), ("mysql -u ana -pX db", "mysql -u ana -p(hidden) db"),
             ("ftp://ana:X@host/a", "ftp://(hidden)@host/a"), ("Cookie: id=X; b=X", "Cookie: (hidden)"), ("net use /p:X", "net use /p:(hidden)"),
             ("Accepted password for ana from 10.0.0.5 port 22", "Accepted password for ana from 10.0.0.5 port 22"), ("ssh -p22 host", "ssh -p22 host"),
+            ("PsExec64.exe -accepteula PC -u ana -p X -i cmd", "PsExec64.exe -accepteula PC -u ana -p (hidden) -i cmd"), ("nc -l -p 80", "nc -l -p 80"),
             ("http://host:80/a time=12:30:00", "http://host:80/a time=12:30:00"), ("a\u{1b}[2Jb", "a [2Jb"),
         ] {
             assert_eq!(clean(line), shown);

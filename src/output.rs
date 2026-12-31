@@ -21,9 +21,9 @@ pub fn taken(args: &[String]) -> Option<&str> {
     })
 }
 
-/// Prints text that may hold pieces of a log. Whoever reads it may stop early, as `head` does.
+/// Prints text that may hold pieces of a log, without the marks that make a file name read backwards. Whoever reads it may stop early, as `head` does.
 pub fn print(text: &str) {
-    let plain: String = text.chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
+    let plain: String = text.chars().map(|c| if (c.is_control() && c != '\n') || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { ' ' } else { c }).collect();
     let _ = std::io::stdout().write_all(plain.as_bytes());
 }
 
