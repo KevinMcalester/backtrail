@@ -282,8 +282,37 @@ fn candidate_pairs(a: &[Event], b: &[Event], ia: &Index, ib: &Index, threads: us
     pairs
 }
 
-fn moment(t: f64) -> i64 {
-    (t / MOMENT).floor() as i64
+fn moment(t: f64, long: f64) -> i64 {
+    (t / long).floor() as i64
+}
+
+/// Leaves out pairs of lines that share so little that a line would find such a partner by accident. A port that is used again
+/// every minute says nothing, but with the same address next to it, it does.
+fn telling(pairs: &[Pair], a: &[Event], b: &[Event], ia: &Index, ib: &Index, threads: usize) -> Vec<Pair> {
+    let share = |i: &Index, n: usize, h: u64| i.count(h) as f64 / n as f64;
+    let pieces: Vec<&[Pair]> = pairs.chunks(2048).collect();
+    parallel(&pieces, threads, |some| some.iter().filter(|p| {
+        let (x, y) = (&a[p.i as usize], &b[p.j as usize]);
+        let (mut in_a, mut in_b) = (a.len() as f64, b.len() as f64); // lines that share all this by accident
+        for w in x.words.iter().filter(|w| y.words.iter().any(|v| v.hash == w.hash)) {
+            in_a *= share(ia, a.len(), w.hash);
+            in_b *= share(ib, b.len(), w.hash);
+        }
+        in_a.max(in_b) < 1.0
+    }).copied().collect::<Vec<_>>()).concat()
+}
+
+/// How long a moment lasts. In a very busy log an accidental match turns up every ten seconds at any difference, and then
+/// counting such moments says nothing any more. Shorter ones do.
+fn moment_length(pairs: usize, a: &[Event], b: &[Event]) -> f64 {
+    let length = |e: &[Event]| (e[e.len() - 1].t - e[0].t).max(1.0);
+    let by_chance = pairs as f64 * WINDOW / length(a).max(length(b)); // pairs that agree on a wrong difference
+    (length(a).min(length(b)) / (8.0 * by_chance)).clamp(1.0, MOMENT)
+}
+
+/// The least number of moments to believe anything: the same stretch of time, whatever a moment lasts.
+fn least(long: f64) -> usize {
+    (MIN_MOMENTS as f64 * MOMENT / long) as usize
 }
 
 fn distinct<T: Ord>(mut v: Vec<T>) -> usize {
@@ -317,27 +346,27 @@ impl Boxes {
 }
 
 /// Separate moments, counted on both clocks, and never more than there are distinct lines.
-fn moments<'a>(items: impl Iterator<Item = &'a Pair> + Clone) -> usize {
+fn moments<'a>(items: impl Iterator<Item = &'a Pair> + Clone, long: f64) -> usize {
     thread_local!(static BOXES: std::cell::RefCell<Boxes> = std::cell::RefCell::default());
     let (mut a, mut b, mut any) = (i64::MAX, i64::MAX, false);
     for p in items.clone() {
-        a = a.min(moment(p.ta));
-        b = b.min(moment(p.tb));
+        a = a.min(moment(p.ta, long));
+        b = b.min(moment(p.tb, long));
         any = true;
     }
     if !any {
         return 0;
     }
     BOXES.with_borrow_mut(|x| {
-        let one = x.count(items.clone().map(|p| (moment(p.ta) - a) as usize));
-        let two = x.count(items.clone().map(|p| (moment(p.tb) - b) as usize));
+        let one = x.count(items.clone().map(|p| (moment(p.ta, long) - a) as usize));
+        let two = x.count(items.clone().map(|p| (moment(p.tb, long) - b) as usize));
         one.min(two).min(x.count(items.clone().map(|p| p.i as usize))).min(x.count(items.clone().map(|p| p.j as usize)))
     })
 }
 
 type Pile = (usize, usize, usize); // moments, first, last
 
-fn piles(points: &[Pair]) -> Vec<Pile> {
+fn piles(points: &[Pair], long: f64) -> Vec<Pile> {
     let mut rough = Vec::new();
     let mut end = 0;
     for k in 0..points.len() {
@@ -358,7 +387,7 @@ fn piles(points: &[Pair]) -> Vec<Pile> {
         let spot = (points[k].diff / WINDOW).floor() as i64;
         if !(-1..=1).any(|d| taken.contains(&(spot + d))) {
             taken.insert(spot);
-            out.push((moments(points[k..e].iter()), n, k, e));
+            out.push((moments(points[k..e].iter(), long), n, k, e));
             out.sort_by(|x, y| y.cmp(x));
             out.truncate(8);
             if taken.len() >= PLACES {
@@ -374,12 +403,12 @@ fn first_max(v: &[f64]) -> usize {
 }
 
 /// Which pile explains which stretch of time: (pile, from, to) in time order.
-fn stretches(piles: &[Pile], points: &[Pair]) -> Vec<(usize, f64, f64)> {
-    let votes: Vec<HashSet<i64>> = piles.iter().map(|p| points[p.1..p.2].iter().map(|x| moment(x.tb)).collect()).collect();
+fn stretches(piles: &[Pile], points: &[Pair], long: f64) -> Vec<(usize, f64, f64)> {
+    let votes: Vec<HashSet<i64>> = piles.iter().map(|p| points[p.1..p.2].iter().map(|x| moment(x.tb, long)).collect()).collect();
     let mut all: Vec<i64> = votes.iter().flatten().copied().collect();
     all.sort_unstable();
     all.dedup();
-    let jump = MIN_MOMENTS as f64;
+    let jump = least(long) as f64;
     let (mut score, mut back) = (vec![0.0; piles.len()], Vec::with_capacity(all.len()));
     for m in &all {
         let top = first_max(&score);
@@ -400,7 +429,7 @@ fn stretches(piles: &[Pile], points: &[Pair]) -> Vec<(usize, f64, f64)> {
         }
         q = back[n][q];
     }
-    runs.into_iter().rev().map(|(q, lo, hi)| (q, lo as f64 * MOMENT, (hi + 1) as f64 * MOMENT)).collect()
+    runs.into_iter().rev().map(|(q, lo, hi)| (q, lo as f64 * long, (hi + 1) as f64 * long)).collect()
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -435,15 +464,15 @@ fn fit(items: &[Pair], mid: f64) -> (f64, f64, f64) {
 
 type Lines = HashSet<u32, crate::clocks::Quick>;
 
-fn rival(other: &[Pair], items: &[Pair], known: (&Lines, &Lines), trusted: bool) -> usize {
+fn rival(other: &[Pair], items: &[Pair], known: (&Lines, &Lines), trusted: bool, long: f64) -> usize {
     if !trusted {
-        return moments(other.iter());
+        return moments(other.iter(), long);
     }
     let later = other[0].diff > items[0].diff;
     moments(other.iter().filter(|p| {
         let (a, b) = (known.0.contains(&p.i), known.1.contains(&p.j));
         !((a && !b && later) || (b && !a && !later))
-    }))
+    }), long)
 }
 
 /// The tallest window in a list sorted by gap: (first, last + 1).
@@ -525,7 +554,7 @@ pub fn kind_of(e: &Event, lines: usize, index: &Index) -> String {
     name_of(e, &e.words.iter().copied().filter(|w| !w.has_digit() && index.count(w.hash) >= many).collect::<Vec<_>>())
 }
 
-fn late(points: &[Pair], seg: &Segment, ka: &mut Kinds, kb: &mut Kinds, known: (&Lines, &Lines), usual: [&HashMap<usize, usize>; 2]) -> Vec<LateKind> {
+fn late(points: &[Pair], seg: &Segment, ka: &mut Kinds, kb: &mut Kinds, known: (&Lines, &Lines), usual: [&HashMap<usize, usize>; 2], long: f64) -> Vec<LateKind> {
     let mut groups: HashMap<u64, Vec<(f64, Pair)>, crate::clocks::Quick> = HashMap::default();
     for p in points {
         let gap = p.real - seg.at(p.tb);
@@ -536,16 +565,16 @@ fn late(points: &[Pair], seg: &Segment, ka: &mut Kinds, kb: &mut Kinds, known: (
     let mut found = Vec::new();
     for (key, mut g) in groups {
         let (a, b) = ((key >> 32) as usize, key as u32 as usize);
-        if g.len() < MIN_MOMENTS {
+        if g.len() < least(long) {
             continue;
         }
         g.sort_by(|x, y| x.0.total_cmp(&y.0));
         let (lo, hi) = tallest(&g);
         let inside = &g[lo..hi];
         let shift = median(inside.iter().map(|x| x.0).collect());
-        let m = moments(inside.iter().map(|x| &x.1));
-        let common = moments(g.iter().filter(|x| x.0.abs() <= WINDOW).map(|x| &x.1));
-        if shift.abs() <= WINDOW || m < MIN_MOMENTS || (m as f64) < BEAT * common as f64 || distinct(inside.iter().map(|x| x.1.word).collect()) < 3 {
+        let m = moments(inside.iter().map(|x| &x.1), long);
+        let common = moments(g.iter().filter(|x| x.0.abs() <= WINDOW).map(|x| &x.1), long);
+        if shift.abs() <= WINDOW || m < least(long) || (m as f64) < BEAT * common as f64 || distinct(inside.iter().map(|x| x.1.word).collect()) < 3 {
             continue;
         }
         let new_a = inside.iter().filter(|x| !known.0.contains(&x.1.i)).count();
@@ -556,14 +585,14 @@ fn late(points: &[Pair], seg: &Segment, ka: &mut Kinds, kb: &mut Kinds, known: (
         let rest: Vec<(f64, Pair)> = g.iter().filter(|x| (x.0 - shift).abs() > 2.0 * WINDOW && x.0.abs() > WINDOW).copied().collect();
         if !rest.is_empty() {
             let (lo, hi) = tallest(&rest);
-            if (m as f64) < BEAT * moments(rest[lo..hi].iter().map(|x| &x.1)) as f64 {
+            if (m as f64) < BEAT * moments(rest[lo..hi].iter().map(|x| &x.1), long) as f64 {
                 continue;
             }
         }
         let used_a = usual[0].get(&a).is_some_and(|&n| n >= m);
         let used_b = usual[1].get(&b).is_some_and(|&n| n >= m);
         let who = if shift > 0.0 && used_a && !used_b { "b" } else if shift < 0.0 && used_b && !used_a { "a" } else { "" };
-        found.push(LateKind { a: ka.names[a].clone(), b: kb.names[b].clone(), shift, moments: m, who });
+        found.push(LateKind { a: ka.names[a].clone(), b: kb.names[b].clone(), shift, moments: (m as f64 * long / MOMENT).ceil() as usize, who });
     }
     found.sort_by(|x, y| y.moments.cmp(&x.moments).then_with(|| x.a.cmp(&y.a)).then_with(|| x.b.cmp(&y.b)));
     found
@@ -583,7 +612,7 @@ fn tilt(base: &[Pair], rate: f64, mid: f64) -> Vec<Pair> {
 }
 
 /// Tries clocks that run fast or slow. Rates that cannot win are ruled out by counting boxes, without sorting.
-fn drifting(base: &[Pair], mid: f64, length: f64, mut points: Vec<Pair>, mut found: Vec<Pile>, threads: usize) -> (Vec<Pair>, Vec<Pile>) {
+fn drifting(base: &[Pair], mid: f64, length: f64, mut points: Vec<Pair>, mut found: Vec<Pile>, long: f64, threads: usize) -> (Vec<Pair>, Vec<Pile>) {
     let step = (WINDOW / 2.0 / length).max(MAX_DRIFT / 60.0);
     let n = (MAX_DRIFT / step) as i64;
     let flat: Vec<(f64, f64)> = base.iter().map(|p| (p.diff, p.tb - mid)).collect();
@@ -634,7 +663,7 @@ fn drifting(base: &[Pair], mid: f64, length: f64, mut points: Vec<Pair>, mut fou
     rough.retain(|r| (r.0 + 1) as f64 > enough(best));
     let tried = parallel(&rough, threads, |(_, k)| {
         let v = tilt(base, *k as f64 * step, mid);
-        let p = piles(&v);
+        let p = piles(&v, long);
         (v, p)
     });
     for (v, p) in tried {
@@ -655,20 +684,28 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
     if base.len() < MIN_MOMENTS {
         return unknown("the logs hardly mention any of the same things");
     }
+    let mut long = moment_length(base.len(), a, b);
+    if long < MOMENT {
+        let better = telling(&base, a, b, ia, ib, threads);
+        if better.len() >= least(MOMENT) {
+            long = moment_length(better.len(), a, b);
+            base = better;
+        }
+    }
     let mid = (b[0].t + b[b.len() - 1].t) / 2.0;
     let length = b[b.len() - 1].t - b[0].t;
     // both logs are in order of time, so order of line numbers is order of time as well
     base.sort_unstable_by_key(|p| (p.i, p.j));
     let mut points = tilt(&base, 0.0, mid);
-    let mut found = piles(&points);
+    let mut found = piles(&points, long);
     if length * MAX_DRIFT > WINDOW / 2.0 {
-        (points, found) = drifting(&base, mid, length, points, found, threads);
+        (points, found) = drifting(&base, mid, length, points, found, long, threads);
     }
-    if found.first().is_none_or(|p| p.0 < MIN_MOMENTS) {
+    if found.first().is_none_or(|p| p.0 < least(long)) {
         return unknown("too few moments agree on any one difference");
     }
     let (mut segments, mut used, mut doubt) = (Vec::<Segment>::new(), Vec::new(), String::new());
-    let runs = stretches(&found, &points);
+    let runs = stretches(&found, &points, long);
     let cut = |q: usize, lo: f64, hi: f64| -> Vec<Pair> { points[found[q].1..found[q].2].iter().filter(|p| lo <= p.tb && p.tb < hi).copied().collect() };
     let mains: Vec<Vec<Pair>> = runs.iter().map(|&(q, lo, hi)| cut(q, lo, hi)).collect();
     let paired = (distinct(points.iter().map(|p| p.i).collect()) as f64, distinct(points.iter().map(|p| p.j).collect()) as f64);
@@ -680,8 +717,8 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
         let (mut first, mut chosen) = (0, None);
         for pick in std::iter::once(q).chain((0..found.len()).filter(|&o| o != q)) {
             let items = &inside[pick];
-            let m = moments(items.iter());
-            if m < MIN_MOMENTS || 2 * m < first {
+            let m = moments(items.iter(), long);
+            if m < least(long) || 2 * m < first {
                 continue;
             }
             let known = || mains.iter().enumerate().flat_map(|(o, f)| if o == n { items.iter() } else { f.iter() });
@@ -689,7 +726,7 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
             let known_b: Lines = known().map(|p| p.j).collect();
             let trusted = (known_a.len() as f64 / paired.0).max(known_b.len() as f64 / paired.1) >= 0.5;
             let r = inside.iter().enumerate().filter(|(x, o)| *x != pick && !o.is_empty())
-                .map(|(_, o)| rival(o, items, (&known_a, &known_b), trusted)).max().unwrap_or(0);
+                .map(|(_, o)| rival(o, items, (&known_a, &known_b), trusted, long)).max().unwrap_or(0);
             if m as f64 >= BEAT * r as f64 {
                 chosen = Some((pick, m, r, known_a, known_b));
                 break;
@@ -716,7 +753,7 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
         rare.sort_by(|x, y| words[&x.word].cmp(&words[&y.word]).then((x.real - level).abs().total_cmp(&(y.real - level).abs())));
         let (mut examples, mut seen) = (Vec::new(), HashSet::new());
         for p in rare {
-            if seen.insert(moment(p.tb)) {
+            if seen.insert(moment(p.tb, MOMENT)) {
                 let e = a[p.i as usize];
                 examples.push((e, b[p.j as usize], word_in(&e, p.word).text(&e)));
                 if examples.len() == 3 {
@@ -728,14 +765,15 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
         let mut times = HashSet::new();
         for p in items {
             for (side, k) in [ka.of(p.i), kb.of(p.j)].into_iter().enumerate() {
-                if times.insert((side, k, moment(p.tb))) {
+                if times.insert((side, k, moment(p.tb, long))) {
                     *usual[side].entry(k).or_insert(0) += 1;
                 }
             }
         }
-        let mut seg = Segment { offset: level, drift: slope, start: lo, end: hi, spread, moments: m, rival: r, examples, mid: seg_mid, late: Vec::new() };
+        let whole = |n: usize| (n as f64 * long / MOMENT).ceil() as usize; // told in moments of the usual length
+        let mut seg = Segment { offset: level, drift: slope, start: lo, end: hi, spread, moments: whole(m), rival: whole(r), examples, mid: seg_mid, late: Vec::new() };
         let here: Vec<Pair> = points.iter().filter(|p| lo <= p.tb && p.tb < hi).copied().collect();
-        seg.late = late(&here, &seg, &mut ka, &mut kb, (&known_a, &known_b), [&usual[0], &usual[1]]);
+        seg.late = late(&here, &seg, &mut ka, &mut kb, (&known_a, &known_b), [&usual[0], &usual[1]], long);
         segments.push(seg);
         used.push(pick);
     }
@@ -753,4 +791,36 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
         return unknown(if doubt.is_empty() { "the agreement rests on only one or two repeated words" } else { &doubt });
     }
     Compared { a: names.0, b: names.1, reason: String::new(), segments }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two devices send connections all the time, each from the next port in turn. `every`: how many of them the second log has.
+    fn flood(ahead: f64, every: u32) -> [Vec<Event>; 2] {
+        let mut logs = [Vec::new(), Vec::new()];
+        for n in 0..15_000u32 {
+            let (t, who, port) = (1e9 + n as f64 * 0.02, 5 + n * 7 % 11 % 2, 40_000 + n * 7 % 11 % 2 * 77 + n * 13 % 500);
+            let text = format!("SRC=10.0.1.{who} DST=10.0.0.{} SPT={port} DPT=80", n * 31 % 17);
+            logs[0].push(Event::made(t, n + 1, "", &text));
+            if n * 17 % every == 0 {
+                logs[1].push(Event::made(t + ahead, n + 1, "", &text));
+            }
+        }
+        logs
+    }
+
+    fn difference(a: &[Event], b: &[Event]) -> Vec<f64> {
+        compare(a, b, &Index::new(a, 1), &Index::new(b, 1), (0, 1), 1).segments.iter().map(|s| s.offset.round()).collect()
+    }
+
+    #[test]
+    fn clocks_in_a_flood() {
+        let [a, b] = flood(-300.0, 9);
+        assert_eq!(difference(&a, &b), [-300.0]);
+        // the same connections the other way round: many lines alike, but no difference that fits
+        let other: Vec<Event> = b.iter().rev().map(|e| Event { t: 2e9 - e.t, ..*e }).collect();
+        assert_eq!(difference(&a, &other), []);
+    }
 }
