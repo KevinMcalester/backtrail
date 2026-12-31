@@ -22,6 +22,8 @@ Say where the problem is, one of:
   --year YEAR                   year for logs that do not say one (default: from the file date)
   --help";
 
+const WEAK: f64 = 0.1; // a chance up to this is not enough to go on, but worth a look
+
 fn stop(why: &str) -> ! {
     eprintln!("backtrail: error: {why}");
     std::process::exit(2);
@@ -75,6 +77,7 @@ fn report(tr: &Tracer, steps: &[Step], end: End, out: &mut String) {
     let last = steps.last().expect("the problem itself is a step");
     let (device, d) = (last.moment.device, tr.names.name(last.moment.device));
     let _ = writeln!(out, "\nWhere it started");
+    let weak = end == End::Nothing && last.candidates.first().is_some_and(|c| c.chance <= WEAK);
     let _ = match end {
         End::Tie => {
             let _ = writeln!(out, "  Cannot tell what reached {d}: these are about equally likely.");
@@ -84,11 +87,16 @@ fn report(tr: &Tracer, steps: &[Step], end: End, out: &mut String) {
         End::Unseen => writeln!(out, "  {} {d}. These logs never show anything reaching it, so it may have started there or earlier.",
             if steps.len() > 1 { "The trail leads to" } else { "The problem was on" }),
         End::Long => writeln!(out, "  The trail is longer than {} devices and was cut off at {d}.", steps.len()),
+        End::Nothing if weak => writeln!(out, "  The trail gets too weak to be sure at {d}. It may have started there, or have come from the device below."),
         End::Nothing if steps.len() == 1 => writeln!(out, "  Nothing unusual reached {d} shortly before. It may have started on {d} itself."),
         End::Nothing => writeln!(out, "  {d} is the earliest device these logs lead to. Nothing unusual reached it shortly before."),
     };
     if let (End::Nothing, Some(c)) = (end, last.candidates.first()) {
-        let _ = writeln!(out, "  Closest thing found, but it could well be coincidence:");
+        let _ = writeln!(out, "{}", if weak {
+            "  A weak lead. In tests on made-up logs about half of these were right:"
+        } else {
+            "  Closest thing found, but it could well be coincidence:"
+        });
         tell(tr, c, device, out);
     }
     for (n, a, b) in tr.quiet(&last.moment) {
