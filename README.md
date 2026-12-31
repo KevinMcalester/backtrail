@@ -110,11 +110,11 @@ These are for version 0.3.0. None of the cases below were used while building it
 | 99 planted trails of three connections, on a port not used there | found the start in 68, stopped early but on the trail in 31 |
 | 99 planted trails on a busy port | found the start in 22, stopped early but on the trail in 76, wrong device in 1 |
 
-**Trail, made-up offices.** 360 cases with known answers: 290 right, 11 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 27 of 40. In the 40 cases where nothing had sent the problem, it blamed nobody.
+**Trail, made-up offices.** 360 cases with known answers: 291 right, 10 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 27 of 40. In the 40 cases where nothing had sent the problem, it blamed nobody.
 
 **Changes.** In made-up logs of a day, the planted change was at the top every time. The recordings above were also used to adjust this part, so expect a little less on others: in the one of 3 hours it was at the top in 12 of 20 tries, and at 20 quiet moments it said nothing. It needs that history: in recordings of an hour or less it found 6 of 40, and at 11 of 40 quiet moments it listed something that meant nothing.
 
-**Holes.** The same three recordings: no false claims on the whole logs, and 34 of 35 stretches of ten or more lines cut out of a device's log were found. Two shorter ones were not. In made-up silences it told every planted connection and every new kind of line (20 of 20 each), with 3 remarks that meant nothing.
+**Holes.** The same three recordings: no false claims on the whole logs, and 34 of 35 stretches of ten or more lines cut out of a device's log were found. Two shorter ones were not. In a fourth recording, a flood test with 27,000 records in 12 minutes, it found 4 of 6, and it also pointed at 4 silences in the whole logs that I could not check. In made-up silences it told every planted connection and every new kind of line (20 of 20 each), with 3 remarks that meant nothing.
 
 **Windows timelines.** Made-up ones, in Hayabusa's format: it found the start of all 20 trails, also with clocks 2 minutes apart. With a firewall log and clocks up to an hour apart it found 11 and stopped early in 9. It never named a wrong computer.
 
