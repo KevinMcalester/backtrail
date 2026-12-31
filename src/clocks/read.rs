@@ -335,6 +335,24 @@ fn timeline(line: &[u8]) -> bool {
     line.first() == Some(&b'{') && has(line, b"\"Computer\"") && (has(line, b"\"RuleTitle\"") || has(line, b"\"hayabusa\""))
 }
 
+/// A Windows event in JSON, as log collectors save it. NXLog writes the computer's own time without its zone, and next to
+/// it the time it was passed on, in UTC: that tells the zone.
+fn windows_time(line: &[u8], tz: i64) -> Option<f64> {
+    let at = |k: &[u8]| {
+        let from = line.windows(k.len()).position(|w| w == k)? + k.len();
+        find_iso(line[from..].split(|&c| c == b'"').nth(1)?, tz)
+    };
+    if !has(line, b"\"Channel\"") {
+        return None;
+    }
+    if let Some(x) = at(b"\"SystemTime\"") {
+        return x.2;
+    }
+    let own = at(b"\"EventTime\"")?.2?;
+    let zone = at(b"\"@timestamp\"").and_then(|x| x.2).map_or(0.0, |sent| ((sent - own) / 900.0).round() * 900.0);
+    Some(own + if zone.abs() <= 14.0 * 3600.0 { zone } else { 0.0 })
+}
+
 /// The time in a line of a JSON timeline.
 fn json_time(line: &[u8]) -> Option<&[u8]> {
     let at = [&b"\"Timestamp\""[..], b"\"datetime\""].iter().find_map(|k| Some(line.windows(k.len()).position(|w| w == *k)? + k.len()))?;
@@ -718,7 +736,7 @@ fn parse_part(text: &'static [u8], opt: &Options, month_first: Option<bool>) -> 
             body.clear();
             let mut j = Json { b: line, i: first, body: &mut body, time: None, tz: opt.tz_seconds, month_first, text: Vec::new() };
             if j.object(true, 0).is_some() && { j.space(); j.i == line.len() } {
-                t = j.time.flatten();
+                t = windows_time(line, opt.tz_seconds).or(j.time.flatten());
                 if t.is_some() {
                     // the words have to outlive this buffer
                     kept = leak(body.clone());

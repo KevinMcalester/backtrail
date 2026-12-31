@@ -30,8 +30,11 @@ pub fn rows(log: &Log, table: &Table) -> Option<Table> {
     if let Some(r) = table.get(&first.line) {
         return ours(r).then(|| table.clone());
     }
-    if !ours(&lines::json(first.raw)?) {
-        return None;
+    let values = lines::json(first.raw)?;
+    if !ours(&values) {
+        super::windows::row(&values)?;
+        let read = super::parallel(&log.events.chunks(4096).collect::<Vec<_>>(), 8, |c| c.iter().filter_map(|e| Some((e.line, super::windows::row(&lines::json(e.raw)?)?))).collect::<Vec<_>>());
+        return Some(read.into_iter().flatten().collect());
     }
     Some(log.events.iter().filter_map(|e| Some((e.line, lines::json_with(e.raw, true)?))).collect())
 }
