@@ -13,6 +13,38 @@ def stamp(t, hours=0):
     return d.strftime("%Y-%m-%d %H:%M:%S.") + f"{d.microsecond // 1000:03d} " + d.strftime("%z")[:3] + ":" + d.strftime("%z")[3:]
 
 
+TIMES = {"european": "%d-%m-%Y %H:%M:%S.f z", "us-military": "%m-%d-%Y %H:%M:%S.f z", "us": "%m-%d-%Y %I:%M:%S.f %p z", "rfc-2822": "%a, %d %b %Y %H:%M:%S %z",
+         "rfc-3339": "%Y-%m-%d %H:%M:%S.%fz", "iso-8601": "%Y-%m-%dT%H:%M:%S.%f0Z"}
+
+
+def rewrite(text, kind, style):
+    """The same timeline as another option of Hayabusa would write it, and the line each record is on."""
+    def time(x):
+        d = datetime.fromisoformat(x[:23] + x[24:]) + timedelta(days=20)  # past the 12th, so the day can be told from the month
+        if style == "iso-8601":
+            d = d.astimezone(timezone.utc)
+        return d.strftime(TIMES[style].replace(".f", f".{d.microsecond // 1000:03d}").replace(" z", " " + x[-6:]).replace("%fz", "%f" + x[-6:]))
+    if kind == "csv":
+        rows = list(csv.reader(io.StringIO(text)))
+        for x in rows[1:]:
+            x[0] = time(x[0]) if style in TIMES else x[0]
+            x[7:9] = [v.replace(" ¦ ", {"multiline": "\n", "tabs": "\t"}.get(style, " ¦ ")) for v in x[7:9]]
+        f = io.StringIO()
+        csv.writer(f, lineterminator="\n").writerows(rows)
+        parts = [1 + sum(v.count("\n") for v in x) for x in rows]
+        return f.getvalue(), [sum(parts[:n + 1]) for n in range(1, len(rows))]
+    rows = [json.loads(x) for x in text.splitlines()]
+    for x in rows:
+        x["Timestamp"] = time(x["Timestamp"]) if style in TIMES else x["Timestamp"]
+    if style in TIMES:
+        return "\n".join(json.dumps(x, ensure_ascii=False) for x in rows), list(range(1, len(rows) + 1))
+    parts = [json.dumps(x, ensure_ascii=False, indent=4) for x in rows]
+    at = [1 + (style == "list")]
+    for x in parts[:-1]:
+        at.append(at[-1] + x.count("\n") + 1)
+    return ("[\n" + ",\n".join(parts) + "\n]\n" if style == "list" else "\n".join(parts) + "\n"), at
+
+
 def world(seed, hops=3, skew=1.0, firewall=False, doubles=True):
     r = random.Random(seed)
     pcs = {f"PC-{n:02d}": f"10.0.2.{n}" for n in range(10, 22)}
@@ -93,17 +125,20 @@ def json_lines(out, hours=0):
 
 
 def ask(program, seed, **k):
-    kind = k.pop("kind", "csv")
+    kind, style = k.pop("kind", "csv"), k.pop("style", None)
     out, problem, trail, ip, wall = world(seed, **k)
     with tempfile.TemporaryDirectory() as d:
         name = f"timeline.{kind}"
         hours = seed % 5 - 2
-        Path(d, name).write_text(table(out, hours) if kind == "csv" else json_lines(out, hours), encoding="utf-8")
+        text, line = table(out, hours) if kind == "csv" else json_lines(out, hours), problem + (2 if kind == "csv" else 1)
+        if style:
+            text, at = rewrite(text, "csv" if kind == "csv" else "json", style)
+            line = at[problem]
+        Path(d, name).write_text(text, encoding="utf-8", newline="\n")
         files = [name]
         if wall:
             Path(d, "fw.log").write_text("".join(f"{stamp(t)} {x}\n" for t, x in sorted(wall)))
             files.append("fw.log")
-        line = problem + (2 if kind == "csv" else 1)
         p = subprocess.run([program, "trace", *files, "--problem", f"{name}:{line}", "--json", "o.json"], cwd=d, capture_output=True, text=True, encoding="utf-8")
         if p.returncode:
             return "failed", p.stdout + p.stderr
@@ -111,6 +146,20 @@ def ask(program, seed, **k):
     who = re.search(r"PC-\d+|DC-\d+|FILES-\d+", got)
     who = who.group() if who else next((n for n, a in ip.items() if a == got), got)
     return ("right" if who == trail[0] else "early" if who in trail else "wrong"), f"{who} {trail}\n{p.stdout}"
+
+
+def clocks(program, seed, skew=3600.0):
+    """The clocks command with a firewall log to trust: differences it is sure of, right and wrong, with and without a second answer."""
+    out, _, _, ip, wall = world(seed, skew=skew, firewall=True)
+    r = random.Random(seed)
+    off = {c: r.uniform(-skew, skew) for c in ip} | {"fw.log": 0.0}  # the first thing world() draws
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "t.csv").write_text(table(out), encoding="utf-8")
+        Path(d, "fw.log").write_text("".join(f"{stamp(t)} {x}\n" for t, x in sorted(wall)))
+        subprocess.run([program, "clocks", "t.csv", "fw.log", "--trust", "fw.log", "--json", "o.json"], cwd=d, capture_output=True, check=True)
+        o = json.loads(Path(d, "o.json").read_text(encoding="utf-8"))
+    said = [(abs(p["segments"][0]["b_minus_a_s"] - off[p["b"]] + off[p["a"]]) < 5, p["segments"][0]["next_best"] > 0) for p in o["pairs"] if p["status"] == "ok"]
+    return len(o["own_evidence"]) == len(ip) + 1, said
 
 
 if __name__ == "__main__":
@@ -122,5 +171,15 @@ if __name__ == "__main__":
         print(f"{title:46}", {w: sum(x[0] == w for x in got) for w in ("right", "early", "wrong", "failed")}, flush=True)
         if "-v" in sys.argv:
             print(next((x[1][:3500] for x in got if x[0] != "right"), ""))
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(lambda s: clocks(program, s), range(100, 100 + tries)))
+    said = [x for g in got for x in g[1]]
+    print(f"clocks: every computer its own log in {sum(g[0] for g in got)} of {tries}; differences right {sum(x[0] for x in said)}, wrong {sum(not x[0] for x in said)},",
+          f"of those with a second answer {sum(not x[0] and x[1] for x in said)}", flush=True)
+    for kind, styles in (("csv", [*TIMES, "multiline", "tabs"]), ("jsonl", list(TIMES)), ("json", ["spread", "list"])):
+        for style in styles:
+            with ThreadPoolExecutor(6) as pool:
+                got = list(pool.map(lambda s: ask(program, s, kind=kind, style=style)[0], range(100, 105)))
+            print(f"{f'as {kind}, {style} (5 tries)':46}", {w: got.count(w) for w in ("right", "early", "wrong", "failed")}, flush=True)
     with ThreadPoolExecutor(6) as pool:
         print(f"holes claimed in {tries} whole timelines:", sum(pool.map(lambda s: silences(program, s), range(100, 100 + tries))))

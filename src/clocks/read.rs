@@ -1,4 +1,4 @@
-//! Reads ordinary log files into events, in parallel. The rules are the same as in whoseclock/read.py.
+//! Reads ordinary log files into events, in parallel. The rules began as those in whoseclock/read.py.
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -143,17 +143,17 @@ fn is_space(c: u8) -> bool {
     matches!(c, 9..=13 | 32)
 }
 
-/// Finds "2026-07-02T12:00:00.5+02:00" and its relatives: (start, end, seconds since 1970 if it is a real date).
+/// Finds "2026-07-02T12:00:00.5+02:00" and its relatives, also with 2026/07/02: (start, end, seconds since 1970 if it is a real date).
 pub fn find_iso(b: &[u8], tz: i64) -> Option<(usize, usize, Option<f64>)> {
     let mut i = 0;
     while i + 19 <= b.len() {
-        // the fifth character has to be a dash
-        let Some(k) = b[i + 4..].iter().position(|&c| c == b'-') else { return None };
+        // the fifth character has to be a dash or a slash
+        let Some(k) = b[i + 4..].iter().position(|&c| matches!(c, b'-' | b'/')) else { return None };
         i += k;
         if i + 19 > b.len() {
             return None;
         }
-        let ok = b[i + 7] == b'-' && matches!(b[i + 10], b'T' | b' ') && b[i + 13] == b':' && b[i + 16] == b':';
+        let ok = b[i + 7] == b[i + 4] && matches!(b[i + 10], b'T' | b' ') && b[i + 13] == b':' && b[i + 16] == b':';
         let parts = if ok {
             (|| Some((digits(b, i, 4)?, digits(b, i + 5, 2)?, digits(b, i + 8, 2)?, digits(b, i + 11, 2)?, digits(b, i + 14, 2)?, digits(b, i + 17, 2)?)))()
         } else {
@@ -179,7 +179,7 @@ pub fn find_iso(b: &[u8], tz: i64) -> Option<(usize, usize, Option<f64>)> {
         }
         let z = e + usize::from(b.get(e).is_some_and(|&c| is_space(c)));
         let (mut off, mut good) = (tz, true);
-        if b.get(z) == Some(&b'Z') {
+        if b.get(z) == Some(&b'Z') && !b.get(z + 1).is_some_and(|&c| is_word(c)) {
             off = 0;
             e = z + 1;
         } else if let Some(sign @ (b'+' | b'-')) = b.get(z) {
@@ -243,6 +243,34 @@ fn find_bsd(b: &[u8]) -> Option<(usize, [i64; 5])> {
     Some((i + 9, [m, d, digits(b, i + 1, 2)?, digits(b, i + 4, 2)?, digits(b, i + 7, 2)?]))
 }
 
+/// Finds "date=2026-07-02 time=12:00:00", with tz="+0200" somewhere after it if the zone is known.
+fn find_split(b: &[u8], tz: i64) -> Option<(usize, usize, Option<f64>)> {
+    let named = |from: usize, name: &[u8], n: usize| (from..b.len().saturating_sub(name.len() - 1)).find_map(|i| {
+        let ok = b[i..].starts_with(name) && (i == 0 || !is_word(b[i - 1]));
+        let at = i + name.len() + usize::from(ok && b.get(i + name.len()) == Some(&b'"'));
+        ok.then(|| Some((i, at, b.get(at..at + n)?))).flatten()
+    });
+    let (start, at, date) = named(0, b"date=", 10)?;
+    let (next, from, time) = named(at + 10, b"time=", 8)?;
+    if next > at + 13 {
+        return None;
+    }
+    let zone = named(from + 8, b"tz=", 5).map_or(&b""[..], |z| z.2);
+    let whole = [date, b" ", time, zone].concat();
+    let (0, _, t) = find_iso(&whole, tz)? else { return None };
+    Some((start, from + 8, t))
+}
+
+/// The time of a line that says its year: the one nearest to the start. Later ones are part of the message.
+fn first_time(b: &[u8], tz: i64) -> Option<(usize, usize, Option<f64>)> {
+    let dated = [find_apache(b), find_iso(b, tz), find_split(b, tz)].into_iter().flatten().min_by_key(|x| x.0);
+    let Some((e, v)) = find_epoch(b) else { return dated };
+    let v = sane(v);
+    // a line can also start with some other long number: then it is nowhere near the date that follows
+    let other = !b[..e].contains(&b'.') && dated.and_then(|d| d.2).zip(v).is_some_and(|(d, v)| (d - v).abs() > 366.0 * 86_400.0);
+    if other { dated } else { Some((0, e, v)) }
+}
+
 /// A line that starts with seconds (or milliseconds) since 1970.
 fn find_epoch(b: &[u8]) -> Option<(usize, f64)> {
     let i = b.iter().take_while(|&&c| is_space(c)).count();
@@ -268,11 +296,138 @@ fn sane(n: f64) -> Option<f64> {
     (n > 1e8 && n < 1e10).then_some(n)
 }
 
-fn value_time(v: &[u8], tz: i64) -> Option<f64> {
+/// `month_first`: how this file writes 02-03-2026, if that is known.
+fn value_time(v: &[u8], tz: i64, month_first: Option<bool>) -> Option<f64> {
     match std::str::from_utf8(v).ok().and_then(|s| s.trim().parse::<f64>().ok()) {
         Some(n) => sane(n),
-        None => find_iso(v, tz).and_then(|x| x.2),
+        None => find_iso(v, tz).map_or_else(|| other_time(v, tz, month_first), |x| x.2),
     }
+}
+
+/// The first two numbers of "22-02-2026 22:00:00", and whether AM or PM follows, which only the US style has.
+fn dashed(v: &[u8]) -> Option<(i64, i64, bool)> {
+    let v = v.trim_ascii();
+    let shape = v.len() >= 19 && [(2, b'-'), (5, b'-'), (10, b' '), (13, b':'), (16, b':')].iter().all(|x| v[x.0] == x.1);
+    let half = |w: &[u8]| w.eq_ignore_ascii_case(b"AM") || w.eq_ignore_ascii_case(b"PM");
+    shape.then_some(())?;
+    Some((digits(v, 0, 2)?, digits(v, 3, 2)?, v.split(|c| *c == b' ').any(half)))
+}
+
+/// Times that start with the day or the month: "22-02-2026 22:00:00.123 +02:00", "02-22-2026 10:00:00.123 PM -06:00"
+/// and "Sun, 22 Feb 2026 22:00:00 -0600". They are put in the usual order and read as usual.
+fn other_time(v: &[u8], tz: i64, month_first: Option<bool>) -> Option<f64> {
+    let s = std::str::from_utf8(v).ok()?.trim();
+    let iso = if let Some((a, b, half)) = dashed(v) {
+        let (m, d) = if half || month_first? { (a, b) } else { (b, a) };
+        let mut parts = s[11..].split(' ');
+        let (time, mut zone) = (parts.next()?, parts.next().unwrap_or(""));
+        let mut h = digits(time.as_bytes(), 0, 2)?;
+        if half {
+            (1..=12).contains(&h).then_some(())?;
+            h = h % 12 + if zone.eq_ignore_ascii_case("PM") { 12 } else { 0 };
+            zone = parts.next().unwrap_or("");
+        }
+        format!("{}-{m:02}-{d:02} {h:02}{} {zone}", &s[6..10], &time[2..])
+    } else {
+        let w: Vec<&str> = s.split_once(',')?.1.split_whitespace().collect();
+        let [d, m, y, time, zone] = w[..] else { return None };
+        let m = MONTHS.iter().position(|x| *x == m.as_bytes())? + 1;
+        format!("{y}-{m:02}-{d:0>2} {time} {zone}")
+    };
+    let (from, to, t) = find_iso(iso.as_bytes(), tz)?;
+    if from == 0 && to == iso.trim_end().len() { t } else { None }
+}
+
+/// Is 02-03-2026 the third of February or the second of March? Only a day above 12 somewhere in the file tells.
+fn order<'a>(times: impl Iterator<Item = &'a [u8]>) -> Result<Option<bool>, &'static str> {
+    let (mut month, mut day, mut open) = (false, false, false);
+    for (a, b, half) in times.filter_map(dashed) {
+        month |= half || b > 12;
+        day |= a > 12;
+        open |= a != b;
+    }
+    match (month, day) {
+        (true, true) => Err("some of its dates start with the day and some with the month"),
+        (false, false) if open => Err("its dates could start with the day or with the month, and no date in it tells which"),
+        (false, false) => Ok(Some(true)),
+        _ => Ok(Some(month)),
+    }
+}
+
+fn has(b: &[u8], what: &[u8]) -> bool {
+    b.windows(what.len()).any(|w| w == what)
+}
+
+/// One line of a Hayabusa timeline in JSON.
+fn timeline(line: &[u8]) -> bool {
+    line.first() == Some(&b'{') && has(line, b"\"Computer\"") && (has(line, b"\"RuleTitle\"") || has(line, b"\"hayabusa\""))
+}
+
+/// The time in a line of a JSON timeline.
+fn json_time(line: &[u8]) -> Option<&[u8]> {
+    let at = [&b"\"Timestamp\""[..], b"\"datetime\""].iter().find_map(|k| Some(line.windows(k.len()).position(|w| w == *k)? + k.len()))?;
+    line[at..].split(|&c| c == b'"').nth(1)
+}
+
+/// JSON with every record spread over many lines: puts each record on the line where it opens, and leaves the lines
+/// after it empty, so that the numbers stay right. A record that never closes becomes a line without a time.
+fn unfold(text: &[u8]) -> Option<Vec<u8>> {
+    let first = text.split(|&c| c == b'\n').map(|l| l.trim_ascii()).find(|l| !l.is_empty())?;
+    if ![&b"{"[..], b"[", b"[{"].contains(&first) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    // lines held back until their record is complete, and the indent of its first line
+    let (mut held, mut lines, mut indent, mut depth) = (Vec::new(), 0, 0, 0usize);
+    let give = |out: &mut Vec<u8>, held: &mut Vec<u8>, lines: &mut usize, good: bool| {
+        out.extend_from_slice(if good { held } else { b"?" });
+        out.extend(std::iter::repeat_n(b'\n', *lines));
+        held.clear();
+        *lines = 0;
+    };
+    for line in text.split(|&c| c == b'\n') {
+        let (body, margin) = (line.trim_ascii(), line.len() - line.trim_ascii_start().len());
+        if depth > 0 && margin <= indent && body.first() == Some(&b'{') {
+            give(&mut out, &mut held, &mut lines, false);
+            depth = 0;
+        }
+        lines += 1;
+        let mut body = body;
+        if depth == 0 {
+            indent = margin;
+            while let Some((b'[' | b']' | b',' | b' ', rest)) = body.split_first() {
+                body = rest;
+            }
+        }
+        let (mut quoted, mut slash, mut end) = (false, false, body.len());
+        for (i, &c) in body.iter().enumerate() {
+            match c {
+                _ if slash => slash = false,
+                b'\\' if quoted => slash = true,
+                b'"' => quoted = !quoted,
+                b'{' if !quoted => depth += 1,
+                b'}' if !quoted => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        held.extend_from_slice(&body[..end]);
+        held.push(b' ');
+        if depth == 0 {
+            // what follows a record on its last line can only be a comma or the end of the list
+            let good = !quoted && body[end..].iter().all(|c| matches!(c, b',' | b']' | b' '));
+            give(&mut out, &mut held, &mut lines, good);
+        }
+    }
+    if depth > 0 {
+        give(&mut out, &mut held, &mut lines, false);
+    }
+    Some(out)
 }
 
 // --- words
@@ -397,6 +552,7 @@ struct Json<'a> {
     body: &'a mut Vec<u8>,
     time: Option<Option<f64>>,
     tz: i64,
+    month_first: Option<bool>,
     text: Vec<u8>,
 }
 
@@ -445,7 +601,7 @@ impl Json<'_> {
             b'"' => {
                 self.string()?;
                 if time {
-                    self.time = Some(value_time(&self.text, self.tz));
+                    self.time = Some(value_time(&self.text, self.tz, self.month_first));
                 }
                 if keep {
                     self.body.extend_from_slice(&self.text);
@@ -505,7 +661,7 @@ impl Json<'_> {
                     }
                 }
                 if time {
-                    self.time = Some(value_time(&rest[..n], self.tz));
+                    self.time = Some(value_time(&rest[..n], self.tz, self.month_first));
                 }
                 if keep && int {
                     self.body.extend_from_slice(&rest[..n]);
@@ -573,7 +729,7 @@ fn leak(v: Vec<u8>) -> &'static [u8] {
     Box::leak(v.into_boxed_slice())
 }
 
-fn parse_part(text: &'static [u8], opt: &Options) -> Part {
+fn parse_part(text: &'static [u8], opt: &Options, month_first: Option<bool>) -> Part {
     let mut p = Part::default();
     p.events.reserve(text.len() / 90);
     p.words.reserve(text.len() / 14);
@@ -588,7 +744,7 @@ fn parse_part(text: &'static [u8], opt: &Options) -> Part {
         let mut kept = line;
         if line[first] == b'{' {
             body.clear();
-            let mut j = Json { b: line, i: first, body: &mut body, time: None, tz: opt.tz_seconds, text: Vec::new() };
+            let mut j = Json { b: line, i: first, body: &mut body, time: None, tz: opt.tz_seconds, month_first, text: Vec::new() };
             if j.object(true, 0).is_some() && { j.space(); j.i == line.len() } {
                 t = j.time.flatten();
                 if t.is_some() {
@@ -599,21 +755,16 @@ fn parse_part(text: &'static [u8], opt: &Options) -> Part {
             }
         }
         let mut yearless = None;
-        if t.is_none() {
+        // another date in a timeline's record is not when it happened
+        if t.is_none() && !timeline(&line[first..]) {
             let mut cut = (0, 0);
-            if let Some((s, e, v)) = find_apache(line) {
-                t = v;
-                cut = (s, e);
-            } else if let Some((s, e, v)) = find_iso(line, opt.tz_seconds) {
-                t = v;
-                cut = (s, e);
-            } else if let Some((e, when)) = find_bsd(line) {
+            if let Some((e, when)) = find_bsd(line) {
                 yearless = Some(when);
                 t = Some(0.0);
                 cut = (0, e);
-            } else if let Some((e, v)) = find_epoch(line) {
-                t = sane(v);
-                cut = (0, e);
+            } else if let Some((s, e, v)) = first_time(line, opt.tz_seconds) {
+                t = v;
+                cut = (s, e);
             }
             if t.is_some() {
                 words_of(line, cut, &mut p.words, &mut ips);
@@ -632,21 +783,41 @@ fn parse_part(text: &'static [u8], opt: &Options) -> Part {
     p
 }
 
-fn finish(name: &str, parts: Vec<Part>, mut base: i64, tz: i64) -> Log {
+/// The years of lines that do not say one, counted from the first: December followed by January means the year turned.
+/// A line of late December that comes just after that belongs to the old year.
+fn turns(lines: impl Iterator<Item = [i64; 5]>) -> (Vec<i64>, i64) {
+    const DAY: i64 = 86_400;
+    let (mut year, mut last) = (0, None::<i64>);
+    let each = lines.map(|[m, d, h, mi, s]| {
+        let Some(x) = seconds(2000, m, d, h, mi, s) else { return year }; // no such day; 2000 has them all
+        match last {
+            Some(l) if x < l - 200 * DAY => year += 1,
+            Some(l) if year > 0 && x - 366 * DAY > l - 7 * DAY => return year - 1,
+            _ => {}
+        }
+        last = Some(x);
+        year
+    }).collect();
+    (each, year)
+}
+
+/// `year`: of the first line, if the user said so. `written`: when the file was last changed.
+fn finish(name: &str, parts: Vec<Part>, year: Option<i64>, written: i64, tz: i64) -> Log {
     let mut log = Log { name: name.into(), events: Vec::new(), skipped: 0, notes: Notes::default() };
     log.events.reserve_exact(parts.iter().map(|p| p.events.len()).sum());
-    let (mut above, mut last) = (0u32, None::<i64>);
+    let (years, turned) = turns(parts.iter().flat_map(|p| p.yearless.iter().map(|y| y.1)));
+    let first = year.unwrap_or_else(|| {
+        // the last line is no newer than the file, give or take a clock that runs ahead
+        let end = parts.iter().rev().find_map(|p| p.yearless.last()).map(|y| y.1);
+        let now = crate::clocks::civil(written.div_euclid(86_400)).0;
+        let ahead = end.and_then(|[m, d, h, mi, s]| seconds(now, m, d, h, mi, s)).is_some_and(|t| t - tz > written + 31 * 86_400);
+        now - i64::from(ahead) - turned
+    });
+    let mut years = years.into_iter();
+    let mut above = 0u32;
     for mut p in parts {
         for Yearless(at, [m, d, h, mi, s]) in std::mem::take(&mut p.yearless) {
-            // this format has no year: December followed by January means the year turned
-            let mut v = seconds(base, m, d, h, mi, s);
-            if let (Some(x), Some(l)) = (v, last) {
-                if x < l - 200 * 86_400 {
-                    base += 1;
-                    v = seconds(base, m, d, h, mi, s);
-                }
-            }
-            last = v.or(last);
+            let v = years.next().and_then(|y| seconds(first + y, m, d, h, mi, s));
             p.events[at].0 = v.map_or(f64::NAN, |v| (v - tz) as f64);
         }
         for (at, n) in p.notes {
@@ -674,31 +845,47 @@ fn finish(name: &str, parts: Vec<Part>, mut base: i64, tz: i64) -> Log {
     log
 }
 
-/// Splits a CSV file into rows: (last physical line, fields).
-/// Rows of a CSV file, each with the number of its last line.
+/// Rows of a CSV file, each with the number of its last line. The columns can also be split by semicolons or tabs.
 pub fn csv_rows(b: &[u8]) -> Vec<(u32, Vec<Vec<u8>>)> {
+    let head = b.split(|&c| c == b'\n').next().unwrap_or(b);
+    let comma = [b',', b';', b'\t'].into_iter().find(|c| head.contains(c)).unwrap_or(b',');
     let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), Vec::new());
     let (mut line, mut quoted, mut any, mut i) = (1u32, false, false, 0);
-    while i < b.len() {
-        let c = b[i];
-        i += 1;
+    // where the last quote opened, and whether quotes on this line are just characters
+    let (mut opened, mut plain, mut mended) = ((0, 0), false, 0);
+    loop {
         if quoted {
-            match c {
-                b'"' if b.get(i) == Some(&b'"') => {
+            let end = b.get(i).is_none_or(|&c| c == b'"' && b.get(i + 1) != Some(&b'"'));
+            let next = b.get(i + 1).is_none_or(|&c| c == comma || matches!(c, b'\r' | b'\n'));
+            if end && (i >= b.len() || (!next && line > opened.1)) {
+                // it never closes, or closes in the middle of another line's text: read on from there without it
+                (i, line, quoted, plain) = (opened.0, opened.1, false, true);
+                mended += 1;
+                field.clear();
+                continue;
+            }
+            match b[i] {
+                b'"' if !end => {
                     field.push(b'"');
                     i += 1;
                 }
                 b'"' => quoted = false,
-                _ => {
+                c => {
                     line += u32::from(c == b'\n');
                     field.push(c);
                 }
             }
+            i += 1;
             continue;
         }
+        let Some(&c) = b.get(i) else { break };
+        i += 1;
         match c {
-            b'"' if field.is_empty() => (quoted, any) = (true, true),
-            b',' => {
+            b'"' if field.is_empty() && !plain && mended < 1000 => {
+                (quoted, any) = (true, true);
+                opened = (i - 1, line);
+            }
+            _ if c == comma => {
                 row.push(std::mem::take(&mut field));
                 any = true;
             }
@@ -711,7 +898,7 @@ pub fn csv_rows(b: &[u8]) -> Vec<(u32, Vec<Vec<u8>>)> {
                 }
                 rows.push((line, std::mem::take(&mut row)));
                 line += 1;
-                any = false;
+                (any, plain) = (false, false);
             }
             _ => {
                 field.push(c);
@@ -726,42 +913,77 @@ pub fn csv_rows(b: &[u8]) -> Vec<(u32, Vec<Vec<u8>>)> {
     rows
 }
 
-fn read_csv(text: &[u8], opt: &Options) -> Option<Part> {
+fn read_csv(text: &[u8], opt: &Options) -> Option<Result<Part, &'static str>> {
     let first = &text[..text.iter().position(|&c| c == b'\n').unwrap_or(text.len())];
     if !TIME_KEYS.iter().any(|k| first.to_ascii_lowercase().windows(k.len()).any(|w| w == k.as_bytes())) {
         return None;
     }
-    let mut rows = csv_rows(text).into_iter();
-    let head = rows.next()?.1;
+    let rows = csv_rows(text);
+    let head = &rows.first()?.1;
     let col = head.iter().position(|h| TIME_KEYS.contains(&String::from_utf8_lossy(h).trim().to_lowercase().as_str()))?;
+    // a date and a time that stand apart belong together
+    let place = |what: &str| head.iter().position(|h| h.trim_ascii().eq_ignore_ascii_case(what.as_bytes()));
+    let apart = place("date").zip(place("time")).filter(|x| x.0 == col || x.1 == col);
+    let time = |r: &[Vec<u8>]| match apart {
+        Some((d, t)) => Some([r.get(d)?.trim_ascii(), r.get(t)?.trim_ascii()].join(&b' ')),
+        None => r.get(col).cloned(),
+    };
+    let times: Vec<Vec<u8>> = rows.iter().map(|r| time(&r.1).unwrap_or_default()).collect();
+    let month_first = match order(times.iter().map(|t| &t[..])) {
+        Err(why) if head.iter().any(|h| h == b"Computer") => return Some(Err(why)),
+        x => x.unwrap_or(None),
+    };
     let (mut p, mut ips) = (Part::default(), Vec::new());
-    for (line, row) in rows.filter(|r| !r.1.is_empty()) {
-        let Some(t) = row.get(col).and_then(|v| value_time(v, opt.tz_seconds)) else {
+    for ((line, row), v) in rows.iter().zip(&times).skip(1).filter(|r| !r.0.1.is_empty()) {
+        let Some(t) = value_time(v, opt.tz_seconds, month_first) else {
             p.skipped += 1;
             continue;
         };
-        let rest: Vec<&[u8]> = row.iter().enumerate().filter(|(i, v)| *i != col && !v.is_empty()).map(|x| &x.1[..]).collect();
+        let rest: Vec<&[u8]> = row.iter().enumerate().filter(|(i, v)| *i != col && !apart.is_some_and(|x| x.0 == *i || x.1 == *i) && !v.is_empty()).map(|x| &x.1[..]).collect();
         let raw = leak(rest.join(&b' '));
         let from = p.words.len();
         words_of(raw, (raw.len(), raw.len()), &mut p.words, &mut ips);
         crate::clocks::evidence::notes_in(raw, |n| p.notes.push((p.events.len(), n)));
-        p.events.push((t, line, from as u32, p.words.len() as u32, raw, raw));
+        p.events.push((t, *line, from as u32, p.words.len() as u32, raw, raw));
     }
-    Some(p)
+    Some(Ok(p))
+}
+
+/// Text that Windows wrote with two bytes for each character. It starts with a mark that says so.
+fn utf16(b: &[u8]) -> Option<Vec<u8>> {
+    let little = b.starts_with(b"\xFF\xFE");
+    if !little && !b.starts_with(b"\xFE\xFF") {
+        return None;
+    }
+    let units: Vec<u16> = b[2..].chunks_exact(2).map(|c| if little { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+    Some(String::from_utf16_lossy(&units).into_bytes())
+}
+
+fn unclear(why: &str) -> io::Error {
+    io::Error::other(format!("{why}; make the timeline again with --iso-8601 (--ISO-8601 in older versions)"))
 }
 
 pub fn read(path: &str, name: &str, opt: &Options, threads: usize) -> io::Result<Log> {
     let text = leak(fs::read(path)?);
-    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
-    let base = opt.year.unwrap_or_else(|| {
-        let s = fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-        crate::clocks::civil(s.div_euclid(86_400)).0
-    });
-    if Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
+    let csv = Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    let text = match utf16(text) {
+        Some(_) if csv => return Err(io::Error::other("it is a table in UTF-16; save it as UTF-8")),
+        Some(t) => leak(t),
+        None => text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text),
+    };
+    let written = fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+    if csv {
         if let Some(p) = read_csv(text, opt) {
-            return Ok(finish(name, vec![p], base, opt.tz_seconds));
+            return Ok(finish(name, vec![p.map_err(unclear)?], opt.year, written, opt.tz_seconds));
         }
     }
+    let text = unfold(text).map_or(text, leak);
+    let lines = || text.split(|&c| c == b'\n').map(|l| l.trim_ascii());
+    let month_first = if lines().find(|l| !l.is_empty()).is_some_and(timeline) {
+        order(lines().filter_map(json_time)).map_err(unclear)?
+    } else {
+        None
+    };
     // Cut the file into pieces that end at line ends, a few per thread so nobody waits long for the last one.
     let size = (text.len() / (threads * 3)).max(1 << 16);
     let (mut pieces, mut rest) = (Vec::new(), text);
@@ -771,6 +993,72 @@ pub fn read(path: &str, name: &str, opt: &Options, threads: usize) -> io::Result
         rest = &rest[size + n + 1..];
     }
     pieces.push(rest);
-    let parts = crate::clocks::parallel(&pieces, threads, |p| parse_part(p, opt));
-    Ok(finish(name, parts, base, opt.tz_seconds))
+    let parts = crate::clocks::parallel(&pieces, threads, |p| parse_part(p, opt, month_first));
+    Ok(finish(name, parts, opt.year, written, opt.tz_seconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clocks::when;
+
+    fn times(name: &str, text: &[u8], year: Option<i64>, written: Option<&str>) -> (Vec<(u32, String)>, usize) {
+        let path = std::env::temp_dir().join(format!("backtrail-read-{}-{name}", std::process::id()));
+        fs::write(&path, text).unwrap();
+        if let Some(w) = written {
+            let t = find_iso(w.as_bytes(), 0).unwrap().2.unwrap();
+            fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(t as u64)).unwrap();
+        }
+        let log = read(path.to_str().unwrap(), name, &Options { tz_seconds: 0, year }, 2).unwrap();
+        fs::remove_file(path).unwrap();
+        let mut all: Vec<_> = log.events.iter().map(|e| (e.line, when(e.t))).collect();
+        all.sort();
+        (all, log.skipped)
+    }
+
+    #[test]
+    fn the_first_date_counts() {
+        for (line, want) in [
+            ("Jun  1 19:26:30 fw kernel: lease until 2026-06-08 00:00:00 SRC=10.0.0.5", "2026-06-01 19:26:30"),
+            ("1780342000.120 45 10.0.0.5 GET http://x/?at=2026-06-08 00:00:00", "2026-06-01 19:26:40"),
+            ("1234567890 job started 2026-06-01 19:26:30", "2026-06-01 19:26:30"),
+            ("2026-06-01 19:26:30 until [08/Jun/2026:00:00:00 +0000]", "2026-06-01 19:26:30"),
+            ("2026-06-01 09:00:00 Zone up", "2026-06-01 07:00:00"),
+            ("2026/06/01 09:30:00 [error] 5#5: x", "2026-06-01 07:30:00"),
+            ("date=2026-06-01 time=09:30:00 devname=\"fw\" srcip=10.0.0.5", "2026-06-01 07:30:00"),
+            ("date=\"2026-06-01\",time=\"09:30:00\",tz=\"-0500\",srcip=10.0.0.5", "2026-06-01 14:30:00"),
+        ] {
+            let zone = if line.contains("19:26") || line.starts_with('1') { 0 } else { 7200 };
+            let p = parse_part(leak(line.into()), &Options { tz_seconds: zone, year: None }, None);
+            let log = finish("x", vec![p], Some(2026), 0, zone);
+            assert_eq!(log.events.iter().map(|e| when(e.t)).collect::<Vec<_>>(), [want], "{line}");
+        }
+    }
+
+    #[test]
+    fn new_year() {
+        let log = b"Dec 31 23:59:00 a b\nJan  1 00:00:10 a b\nDec 31 23:59:59 a late\nJan  1 00:01:00 a b\n";
+        let want = |y: i64| vec![(1, format!("{y}-12-31 23:59:00")), (2, format!("{}-01-01 00:00:10", y + 1)), (3, format!("{y}-12-31 23:59:59")), (4, format!("{}-01-01 00:01:00", y + 1))];
+        assert_eq!(times("ny.log", log, None, Some("2027-01-01 00:02:00")).0, want(2026));
+        assert_eq!(times("ny.log", log, Some(2020), Some("2027-01-01 00:02:00")).0, want(2020));
+        // copied in January, written in December
+        assert_eq!(times("dec.log", b"Dec 30 10:00:00 a b\n", None, Some("2027-01-02 00:00:00")).0[0].1, "2026-12-30 10:00:00");
+        // a long quiet stretch is not the year before
+        assert_eq!(times("gap.log", b"Jan  2 10:00:00 a b\nNov  9 10:00:00 a b\n", None, Some("2026-11-10 00:00:00")).0[0].1, "2026-01-02 10:00:00");
+    }
+
+    #[test]
+    fn tables() {
+        let row = |n: u32| format!("2026-06-01 09:30:0{n},10.0.0.5,\"a, b\"\n");
+        let open = format!("time,src,note\n{}2026-06-01 09:30:02,10.0.0.6,\"cut\n{}{}", row(1), row(3), row(4));
+        assert_eq!(times("open.csv", open.as_bytes(), None, None).0.iter().map(|x| x.0).collect::<Vec<_>>(), [2, 3, 4, 5]);
+        let open = format!("time,src,note\n{}2026-06-01 09:30:02,10.0.0.6,\"cut\n2026-06-01 09:30:03,10.0.0.5,x\n", row(1));
+        assert_eq!(times("open.csv", open.as_bytes(), None, None).0.len(), 3);
+        // a value over two lines, and a quote in it, are still one value
+        assert_eq!(csv_rows(b"a,b\n\"x\n\"\"y\"\"\",2\n"), [(1, vec![b"a".to_vec(), b"b".to_vec()]), (3, vec![b"x\n\"y\"".to_vec(), b"2".to_vec()])]);
+        assert_eq!(times("semi.csv", b"time;src\n2026-06-01 09:30:00;10.0.0.5\n", None, None).0.len(), 1);
+        assert_eq!(times("two.csv", b"Date,Time,src\n2026-06-01,09:30:00,10.0.0.5\n", None, None).0[0].1, "2026-06-01 09:30:00");
+        let wide: Vec<u8> = "\u{feff}2026-06-01 09:30:00 caf\u{e9}\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(times("wide.log", &wide, None, None), (vec![(1, "2026-06-01 09:30:00".into())], 0));
+    }
 }

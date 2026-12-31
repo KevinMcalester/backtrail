@@ -7,6 +7,12 @@ const SPORT: [&str; 10] = ["spt", "sport", "src_port", "srcport", "source_port",
 const DPORT: [&str; 11] = ["dpt", "dport", "dst_port", "dstport", "dest_port", "destination_port", "destination.port", "destinationport", "destination port", "id.resp_p", "server_port"];
 const STOPPED: [&str; 9] = ["deny", "denied", "drop", "dropped", "block", "blocked", "reject", "rejected", "refused"];
 
+/// Ports from 1024 up that a service listens on, so a line to one of them is no reply.
+const SERVICES: [u16; 32] = [1080, 1433, 1521, 1723, 1883, 2049, 2375, 2376, 3128, 3268, 3269, 3306, 3389, 5060, 5061, 5432, 5672, 5900, 5985, 5986, 6379, 6443, 8000, 8006, 8080,
+    8443, 8883, 8888, 9090, 9200, 11211, 27017];
+/// Fields that say what was done with the connection.
+const ACTION: [&str; 5] = ["action", "act", "verdict", "disposition", "decision"];
+
 /// What a line says. `src` or `dst` is missing when the log leaves out its own address.
 #[derive(Default, Debug, PartialEq, Clone)]
 pub struct Said {
@@ -15,6 +21,7 @@ pub struct Said {
     pub dst: Option<String>,
     pub dport: Option<u16>,
     pub stopped: bool,
+    opened: bool, // the log itself says which side opened it
 }
 
 fn space(c: u8) -> bool {
@@ -45,7 +52,7 @@ pub fn ip(v: &str) -> Option<String> {
             _ => None,
         };
     }
-    v.parse::<IpAddr>().ok().map(|x| x.to_string())
+    v.parse::<IpAddr>().ok().map(|x| x.to_canonical().to_string()) // ::ffff:10.0.0.9 is 10.0.0.9
 }
 
 fn port(v: &str) -> Option<u16> {
@@ -63,6 +70,7 @@ impl Said {
     fn name(&mut self, key: &str, value: &str) {
         let k = key.to_ascii_lowercase();
         let k = k.as_str();
+        self.opened |= matches!(k, "id.orig_h" | "id.resp_h" | "client_ip" | "clientip" | "server_ip") && ip(value).is_some();
         if SRC.contains(&k) {
             self.src = self.src.take().or_else(|| ip(value));
         } else if k == "src_device" {
@@ -80,8 +88,8 @@ impl Said {
     }
 }
 
-/// KEY=value pairs, as firewalls write them.
-fn pairs(b: &[u8], out: &mut Said) {
+/// KEY=value pairs, as firewalls write them: the name, the first word of the value, and all of it if it is in quotes.
+fn pairs<'a>(b: &'a [u8], mut each: impl FnMut(&'a str, &'a str, &'a str)) {
     let named = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'.';
     let ends = |c: u8| space(c) || matches!(c, b'"' | b',' | b';');
     let mut i = 0;
@@ -100,12 +108,14 @@ fn pairs(b: &[u8], out: &mut Said) {
             continue;
         }
         let mut v = skip(b, at + 1);
-        if b.get(v) == Some(&b'"') {
+        let quoted = b.get(v) == Some(&b'"');
+        if quoted {
             v += 1;
         }
         let end = b[v.min(b.len())..].iter().position(|&c| ends(c)).map_or(b.len(), |n| v + n);
         if end > v {
-            out.name(text(&b[from..to]), text(&b[v..end]));
+            let close = b[v..].iter().position(|&c| c == b'"').filter(|_| quoted).map_or(end, |n| v + n);
+            each(text(&b[from..to]), text(&b[v..end]), text(&b[v..close]));
             i = end;
         }
     }
@@ -141,9 +151,34 @@ fn digits(b: &[u8], i: usize) -> usize {
 
 type Place = (Option<String>, Option<u16>);
 
+/// "2001:db8::5", "[2001:db8::5]:443", or all eight parts written out with ":443" after them.
+fn long(v: &str) -> Option<Place> {
+    // names in program code look the same: a::b
+    let real = |a: &str| a.contains(|c: char| c.is_ascii_digit()) && (a.matches(':').count() > 2 || ["::", "fe80:", "fc", "fd"].iter().any(|s| a.starts_with(s)));
+    let v6 = |a: &str| real(a).then(|| ip(a)).flatten();
+    if let Some((a, rest)) = v.strip_prefix('[').and_then(|v| v.split_once(']')) {
+        return Some((Some(v6(a)?), rest.strip_prefix(':').and_then(port)));
+    }
+    let (a, p) = v.rsplit_once(':')?;
+    v6(v).map(|a| (Some(a), None)).or_else(|| Some((Some(v6(a).filter(|_| a.split(':').count() == 8)?), Some(port(p)?))))
+}
+
+/// The word that starts here, without what a sentence puts after it.
+fn token(b: &[u8], at: usize) -> &[u8] {
+    let n = b[at.min(b.len())..].iter().take_while(|&&c| !space(c)).count();
+    let t = &b[at.min(b.len())..][..n];
+    t.strip_suffix(b",").or_else(|| t.strip_suffix(b".")).unwrap_or(t)
+}
+
 /// An address with ":443" or " port 443" after it.
 fn place(b: &[u8], at: usize, spelled: bool) -> Option<Place> {
-    let end = address(b, at)?;
+    let Some(end) = address(b, at) else {
+        let t = token(b, at);
+        let (a, p) = long(text(t))?;
+        let after = skip(b, at + t.len());
+        let named = starts(b, after, "port").filter(|&i| spelled && p.is_none() && skip(b, i) > i).map(|i| skip(b, i));
+        return Some((a, p.or_else(|| named.and_then(|i| port(text(&b[i..i + digits(b, i)]))))));
+    };
     let from = if b.get(end) == Some(&b':') {
         Some(end + 1)
     } else if spelled && skip(b, end) > end {
@@ -191,7 +226,12 @@ fn arrow(b: &[u8]) -> Option<(Place, Place)> {
             return Some(((ip(text(&b[i..end])), p), other));
         }
     }
-    None
+    // the same with long addresses
+    b.windows(2).enumerate().filter(|x| x.1 == b"->" || x.1 == b"=>").find_map(|(i, _)| {
+        let from = b[..i].trim_ascii_end();
+        let from = &from[from.iter().rposition(|&c| space(c)).map_or(0, |n| n + 1)..];
+        Some((long(text(from))?, place(b, skip(b, i + 2), false)?))
+    })
 }
 
 /// "from 10.0.0.5 port 50000" or "to 10.0.0.9:445".
@@ -206,8 +246,10 @@ fn after(b: &[u8], what: &str) -> Option<Place> {
 /// Web server logs start with the visitor: "10.0.0.5 - - ".
 fn visitor(b: &[u8]) -> Option<String> {
     let at = skip(b, 0);
-    let mut i = address(b, at)?;
-    let who = ip(text(&b[at..i]));
+    let (mut i, who) = match address(b, at) {
+        Some(i) => (i, ip(text(&b[at..i]))),
+        None => (at + token(b, at).len(), long(text(token(b, at))).filter(|x| x.1.is_none())?.0),
+    };
     for _ in 0..2 {
         if b.get(i) != Some(&b' ') {
             return None;
@@ -221,6 +263,26 @@ fn visitor(b: &[u8]) -> Option<String> {
     if b.get(i) == Some(&b' ') { who } else { None }
 }
 
+/// Was it stopped, going by the named values? The field for the action decides, or a field such as "blocked": true.
+/// Nothing if neither is there.
+fn stopped_by_name<'a>(named: impl Iterator<Item = (&'a str, &'a str)>) -> Option<bool> {
+    let mut answer = None;
+    for (k, v) in named {
+        let k = k.rsplit('.').next().unwrap_or(k).to_ascii_lowercase();
+        let yes = if ACTION.contains(&k.as_str()) {
+            stopped(v.as_bytes())
+        } else if k == "event_type" && stopped(v.as_bytes()) {
+            true
+        } else if STOPPED.contains(&k.as_str()) && ["true", "yes", "1", "false", "no", "0"].iter().any(|x| v.eq_ignore_ascii_case(x)) {
+            ["true", "yes", "1"].iter().any(|x| v.eq_ignore_ascii_case(x))
+        } else {
+            continue;
+        };
+        answer = Some(yes || answer == Some(true));
+    }
+    answer
+}
+
 fn stopped(b: &[u8]) -> bool {
     let mut i = 0;
     while i < b.len() {
@@ -229,7 +291,8 @@ fn stopped(b: &[u8]) -> bool {
             continue;
         }
         let n = b[i..].iter().take_while(|&&c| word(c)).count();
-        if (4..=8).contains(&n) && STOPPED.iter().any(|w| b[i..i + n].eq_ignore_ascii_case(w.as_bytes())) {
+        // "blocked=" is the name of a field
+        if (4..=8).contains(&n) && b.get(i + n) != Some(&b'=') && STOPPED.iter().any(|w| b[i..i + n].eq_ignore_ascii_case(w.as_bytes())) {
             return true;
         }
         i += n;
@@ -237,10 +300,11 @@ fn stopped(b: &[u8]) -> bool {
     false
 }
 
-/// Reads one JSON object into "a.b" -> text pairs. Lists are checked but skipped. Nothing if the line is not valid.
+/// Reads one JSON object into "a.b" -> text pairs. Lists are checked, but skipped unless asked for. Nothing if the line is not valid.
 struct Json<'a> {
     b: &'a [u8],
     i: usize,
+    lists: bool,
     out: Vec<(String, String)>,
 }
 
@@ -308,7 +372,7 @@ impl Json<'_> {
                     return Some(());
                 }
                 loop {
-                    self.value(name, false, depth + 1)?;
+                    self.value(name, keep && self.lists, depth + 1)?;
                     if self.eat(b',').is_none() {
                         return self.eat(b']');
                     }
@@ -340,7 +404,12 @@ impl Json<'_> {
 
 /// The names and values in a line that is one JSON object.
 pub fn json(raw: &[u8]) -> Option<Vec<(String, String)>> {
-    let mut j = Json { b: raw, i: 0, out: Vec::new() };
+    json_with(raw, false)
+}
+
+/// `lists`: what is in a list counts too, each with the name of the list.
+pub fn json_with(raw: &[u8], lists: bool) -> Option<Vec<(String, String)>> {
+    let mut j = Json { b: raw, i: 0, lists, out: Vec::new() };
     j.value("", true, 0)?;
     j.gap();
     (skip(raw, j.i) == raw.len()).then_some(j.out)
@@ -349,17 +418,17 @@ pub fn json(raw: &[u8]) -> Option<Vec<(String, String)>> {
 /// `named`: the line's values with their column names, for files that have them.
 pub fn read(raw: &[u8], named: Option<&[(String, String)]>) -> Option<Said> {
     let mut f = Said::default();
-    if let Some(n) = named {
-        n.iter().for_each(|(k, v)| f.name(k, v));
-    } else if raw.get(skip(raw, 0)) == Some(&b'{') {
-        json(raw).iter().flatten().for_each(|(k, v)| f.name(k, v));
-    }
+    let found = if named.is_none() && raw.get(skip(raw, 0)) == Some(&b'{') { json(raw) } else { None };
+    let named = named.or(found.as_deref());
+    named.into_iter().flatten().for_each(|(k, v)| f.name(k, v));
+    let mut written = Vec::new();
+    pairs(raw, |k, first, all| written.push((k, first, all)));
     if f.empty() {
-        pairs(raw, &mut f);
+        written.iter().for_each(|x| f.name(x.0, x.1));
     }
     if f.src.is_none() || f.dst.is_none() {
         if let Some(((s, sp), (d, dp))) = arrow(raw) {
-            f = Said { src: s, sport: sp, dst: d, dport: dp, stopped: false };
+            f = Said { src: s, sport: sp, dst: d, dport: dp, ..Said::default() };
         } else if f.empty() {
             let (a, b) = (after(raw, "from"), after(raw, "to"));
             if a.is_none() && b.is_none() {
@@ -378,12 +447,16 @@ pub fn read(raw: &[u8], named: Option<&[(String, String)]>) -> Option<Said> {
         return None;
     }
     if let (Some(_), Some(_), Some(sp), Some(dp)) = (&f.src, &f.dst, f.sport, f.dport) {
-        if sp < 1024 && dp >= 1024 {
+        if sp < 1024 && dp >= 1024 && !f.opened && !SERVICES.contains(&dp) {
             // a reply: the other side opened it
-            f = Said { src: f.dst, sport: f.dport, dst: f.src, dport: f.sport, stopped: false };
+            f = Said { src: f.dst, sport: f.dport, dst: f.src, dport: f.sport, ..Said::default() };
         }
     }
-    f.stopped = stopped(raw);
+    f.stopped = match named {
+        // the names of the fields say nothing, only what is in them
+        Some(n) => stopped_by_name(n.iter().map(|x| (x.0.as_str(), x.1.as_str()))).unwrap_or_else(|| n.iter().any(|x| stopped(x.1.as_bytes()))),
+        None => stopped_by_name(written.iter().map(|x| (x.0, x.2))).unwrap_or_else(|| stopped(raw)),
+    };
     Some(f)
 }
 
@@ -410,6 +483,41 @@ pub fn lease(raw: &[u8]) -> Option<(String, String, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_or_not() {
+        for (raw, want) in [
+            (r#"{"src_ip":"10.0.0.5","dest_ip":"10.0.0.9","blocked":false}"#, false),
+            (r#"{"src_ip":"10.0.0.5","dest_ip":"10.0.0.9","blocked":true}"#, true),
+            (r#"{"src_ip":"10.0.0.5","dest_ip":"10.0.0.9","alert":{"action":"allowed","signature":"DROP list"}}"#, false),
+            (r#"{"src_ip":"10.0.0.5","dest_ip":"10.0.0.9","event_type":"drop"}"#, true),
+            (r#"{"src_ip":"10.0.0.5","dest_ip":"10.0.0.9","message":"connection denied"}"#, true),
+            ("srcip=10.0.0.5 dstip=10.0.0.9 action=accept blocked=0 policy=\"drop all\"", false),
+            ("srcip=10.0.0.5 dstip=10.0.0.9 blocked=0", false),
+            ("srcip=10.0.0.5 dstip=10.0.0.9 action=\"session denied\"", true),
+            ("[UFW BLOCK] SRC=10.0.0.5 DST=10.0.0.9", true),
+        ] {
+            assert_eq!(read(raw.as_bytes(), None).unwrap().stopped, want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn who_opened_it() {
+        for (raw, src, dport) in [
+            ("SRC=10.0.0.5 DST=10.0.0.9 SPT=876 DPT=2049", "10.0.0.5", 2049), // NFS uses a low port on both sides
+            (r#"{"id.orig_h":"10.0.0.5","id.orig_p":700,"id.resp_h":"10.0.0.9","id.resp_p":40000}"#, "10.0.0.5", 40000),
+            ("SRC=10.0.0.9 DST=10.0.0.5 SPT=443 DPT=50000", "10.0.0.5", 443),
+            ("SRC=::ffff:10.0.0.5 DST=::ffff:10.0.0.9 SPT=50000 DPT=443", "10.0.0.5", 443),
+            ("Accepted key from 2001:db8::5 port 50000 to [2001:db8::9]:22", "2001:db8::5", 22),
+            ("{TCP} [2001:db8::5]:50000 -> [2001:db8::9]:22", "2001:db8::5", 22),
+            ("{TCP} 2001:db8:0:0:0:0:0:5:50000 -> 2001:db8:0:0:0:0:0:9:22", "2001:db8::5", 22),
+            ("2001:db8::5 - - [01/Jun/2026:10:00:00 +0000] \"GET /\"", "2001:db8::5", 80),
+        ] {
+            let got = read(raw.as_bytes(), None).unwrap_or_else(|| panic!("{raw}"));
+            assert_eq!((got.src.as_deref(), got.dport), (Some(src), Some(dport)), "{raw}");
+        }
+        assert_eq!(read(b"copied from a::b to std::fs::read", None), None);
+    }
 
     #[test]
     fn known_lines() {
