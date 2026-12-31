@@ -9,6 +9,7 @@ const LIKELY: f64 = 0.05; // chance that something this rare came this soon befo
 const RIVAL: f64 = 5.0; // the best candidate must be this many times less of a coincidence than the next
 const SENT: f64 = 1.25; // two ways in are tried; a connection the device opened itself is less often the cause
 const ASKED: f64 = 5.0;
+const OTHER: f64 = 2.0; // once a kind of message is being followed, another kind is one more way in to try
 const PAST: i32 = 3; // how many steps to look past a candidate
 const RUN: f64 = 3600.0; // a device's first message of a run may be this far before the next
 const HOPS: usize = 12;
@@ -226,7 +227,7 @@ impl<'a> Tracer<'a> {
             }
         }
         let kinds = sums(&b.sizes);
-        let shares: Vec<f64> = ports.iter().map(|&p| self.share(p.0, skip)).collect();
+        let mut shares: HashMap<(Option<u16>, u32), f64> = HashMap::new();
         let mut best: Vec<Candidate> = Vec::new();
         let mut place: HashMap<u32, usize> = HashMap::new();
         for &(i, pulled) in here {
@@ -239,14 +240,22 @@ impl<'a> Tracer<'a> {
                 continue;
             }
             let before = (m.t - x.t).max(0.0);
+            // sent out together with the message we came from: the same thing going on to others, not what caused it
+            let together = |l: u32| self.ends[l as usize].0 == m.device && self.links[l as usize].dport == x.dport;
+            if pulled && (o == 0 || x.t >= m.t) && m.link.is_some_and(together) {
+                continue;
+            }
             let usual = b.count[&(other, pulled, x.dport)];
             let way = usize::from(pulled);
             let (happened, lasted) = kinds[way][b.sizes[way].partition_point(|k| k.0 <= usual) - 1];
             let mut p = 1.0 - (-(happened * (before + x.err + m.err + 1.0) + lasted) / self.span).exp();
             p *= if pulled { ASKED } else { SENT };
-            if let Some(n) = ports.iter().position(|&q| q == (x.dport, pulled)) {
-                // the same kind of message as further along the trail
-                p *= (SENT * shares[n]).min(1.0);
+            if ports.contains(&(x.dport, pulled)) {
+                // the same kind of message as further along the trail; what else its sender did says nothing about how common it is
+                let share = shares.entry((x.dport, other)).or_insert_with(|| self.share(x.dport, &[skip, &[other]].concat()));
+                p *= (SENT * *share).min(1.0);
+            } else if !ports.is_empty() {
+                p *= OTHER;
             }
             let word = common(x).into_iter().min_by(|a, b| having[a].cmp(&having[b]).then_with(|| tell[a].cmp(&tell[b])));
             let shared = word.and_then(|w| {
@@ -431,5 +440,38 @@ impl<'a> Tracer<'a> {
     }
     pub fn known(&self, d: u32) -> bool {
         self.at.get(d as usize).is_some_and(|x| !x.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The devices on the trail back from "v", with only these connections in the logs: from, to, port, time.
+    fn trail(all: &[(&str, &str, u16, f64)], t: f64) -> Vec<String> {
+        let mut names = Names::default();
+        let mut links: Vec<Link> = all.iter().map(|&(a, b, port, t)| Link { src: names.id(a), dst: names.id(b), dport: Some(port), t, err: 1.0, seen: Vec::new(), stopped: false }).collect();
+        links.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let device = names.id("v");
+        let placed = Placed::new();
+        let tr = Tracer::new(Found { links, names, own: Vec::new(), guessed: Vec::new(), homeless: Vec::new(), unplaced: 0 }, &[], &placed);
+        let (steps, _) = tr.back(Moment { device, t, err: 0.0, lines: Vec::new(), link: None });
+        steps.iter().map(|s| tr.names.name(s.moment.device).to_string()).collect()
+    }
+
+    #[test]
+    fn follows_the_same_kind() {
+        let ends = [("p", "q", 443, 0.0), ("p", "q", 443, 100_000.0)];
+        // b passes it on to v and, in the same second, to x: x is not where b got it from
+        let mut all = vec![("a", "b", 22, 50_000.0), ("b", "v", 22, 50_300.0), ("b", "x", 22, 50_300.5)];
+        all.extend(ends);
+        assert_eq!(trail(&all, 50_600.0), ["v", "b", "a"]);
+        // something else that reached the first device well before is not enough to go on, once the trail has a kind of its own
+        all.push(("c", "a", 8080, 47_500.0));
+        assert_eq!(trail(&all, 50_600.0), ["v", "b", "a"]);
+        // without a trail yet, it is
+        let mut all = vec![("c", "v", 8080, 47_500.0)];
+        all.extend(ends);
+        assert_eq!(trail(&all, 50_000.0), ["v", "c"]);
     }
 }
