@@ -5,6 +5,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -29,6 +30,7 @@ jobs:
         run: |
           PREFIX="$RUNNER_TEMP/here" ./install.sh
           "$RUNNER_TEMP/here/bin/backtrail" --version
-          man "$RUNNER_TEMP/here/share/man/man1/backtrail.1" | col -b | grep "find out where a network problem started"
+          MANWIDTH=200 man "$RUNNER_TEMP/here/share/man/man1/backtrail.1" | col -b | tr -s ' ' > page.txt
+          grep "find out where a network problem started" page.txt || { head -20 page.txt; exit 1; }
           PREFIX="$RUNNER_TEMP/here" ./install.sh --remove
           test ! -e "$RUNNER_TEMP/here/bin/backtrail"
