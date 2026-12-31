@@ -1,5 +1,7 @@
 //! What the logs can't show: silent stretches, devices without a log, and lines that should be there but are not.
 pub mod cli;
+pub mod gap;
+pub mod records;
 
 use crate::clocks::witness;
 use crate::trail::links::Link;
@@ -210,7 +212,8 @@ pub fn inside(name: &str) -> bool {
 pub fn times(o: &Opened) -> Vec<(f64, f64, String)> {
     let quiet = silences(o);
     let mut out: Vec<(f64, f64, String)> = admitted(o).iter().map(|s| (s.t, s.t, cli::said(o, s))).collect();
-    out.extend(quiet.iter().map(|s| (s.from, s.to, cli::tell(o, s))));
+    out.extend(quiet.iter().map(|s| (s.from, s.to, std::iter::once(cli::tell(o, s)).chain(gap::look(o, s)).collect::<Vec<_>>().join("; "))));
+    out.extend(records::skips(o).iter().map(|s| (s.from, s.to, cli::skipped(o, s))));
     out.extend(gone(o, &quiet).iter().map(|g| (g.from, g.to, cli::lacks(o, g))));
     out
 }

@@ -33,14 +33,14 @@ backtrail \- find out where a network problem started, from the logs alone
 The computer that shows a problem is often just the last one it reached.
 .B backtrail
 puts the logs of several devices on one clock, follows the problem back device by device, and shows what was new where it started.
-It also points out when part of a log is missing.
+It also points out when part of a log is missing, what went on meanwhile, and what was new afterwards.
 .PP
 Without a command it does the whole case in a row: clocks, trail, and what changed.
 .PP
 Log files are only read, never changed or sent anywhere.
 The result is a lead to check, not proof.
 .PP
-It reads Suricata EVE and other JSON lines, Zeek, syslog, firewall logs, web server logs, CSV with a time column, Windows timelines made by Hayabusa, and most text logs with a date.
+It reads Suricata EVE and other JSON lines, Zeek, syslog, firewall logs, web server logs, CSV with a time column, Windows timelines made by Hayabusa, Windows events as JSON lines from NXLog, Winlogbeat or evtx_dump, and most text logs with a date.
 Each
 .I LOG
 is a file, or
@@ -58,7 +58,7 @@ Follow a problem back to the device it started on.
 What was new on a device around a time: a program, an account, an address, a port, or something that went quiet.
 .TP
 .B missing
-What these logs can't show: silences, lines only other logs have, cleared logs, and devices without a log.
+What these logs can't show: silences and what went on meanwhile, skipped record numbers in Windows logs, lines only other logs have, cleared logs, and devices without a log.
 .SH OPTIONS
 .SS Where the problem is
 For the whole case and
@@ -135,6 +135,9 @@ Which of these two lines happened first?
 .TP
 .BI \-\-timeline\~ FILE.csv
 Write every line on one clock, with its uncertainty.
+.TP
+.BI \-\-timesketch\~ FILE.csv
+The same, in the form that Timesketch reads, with passwords hidden.
 .TP
 .BI \-\-late\~ NAME = SECONDS
 You know this log always writes things down this much late.

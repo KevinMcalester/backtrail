@@ -41,7 +41,7 @@ fn mentions(raw: &[u8], ip: &str) -> bool {
     })
 }
 
-fn pieces(e: &Event, named: Option<&[(String, String)]>) -> (Option<String>, Vec<Piece>) {
+pub fn pieces(e: &Event, named: Option<&[(String, String)]>) -> (Option<String>, Vec<Piece>) {
     let found = if named.is_none() { lines::json(e.raw) } else { None };
     if let Some(n) = named.or(found.as_deref()) {
         // a running number is new on every line, which says nothing
@@ -74,10 +74,10 @@ fn text(s: &str) -> String {
     o + "\""
 }
 
-struct Item<'a> {
-    log: &'a str,
-    event: &'a Event,
-    new: &'a New,
+pub struct Item<'a> {
+    pub log: &'a str,
+    pub event: &'a Event,
+    pub new: &'a New,
 }
 
 /// One change for the report: when, what, and where to find it.
@@ -89,7 +89,7 @@ pub struct Change {
     pub place: String,
 }
 
-fn words(i: &Item, at: f64) -> (String, String) {
+pub fn words(i: &Item, at: f64) -> (String, String) {
     let gap = i.new.t - at;
     let side = if gap.abs() < 1.0 { "at the same time".into() } else { format!("{} {}", amount(gap), if gap < 0.0 { "before" } else { "after" }) };
     let what = match &i.new.what {

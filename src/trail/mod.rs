@@ -107,7 +107,7 @@ pub fn open(files: &[String], given: &[String], trust: Option<&str>, opt: &Optio
         let _ = write!(out, "{name}: {} lines{none}", log.events.len());
         if let Some(rows) = hayabusa::rows(&log, &table) {
             let split = hayabusa::split(log, &rows);
-            let _ = writeln!(out, ", a Hayabusa timeline of {} computer{}{}", split.logs.len(), if split.logs.len() == 1 { "" } else { "s" },
+            let _ = writeln!(out, ", {} of {} computer{}{}", split.what, split.logs.len(), if split.logs.len() == 1 { "" } else { "s" },
                 if !split.merged.is_empty() { format!("; {} alerts were about an event that already had one", split.merged.len()) } else { String::new() });
             homes.extend(split.homes);
             merged.insert(name.clone(), split.merged);

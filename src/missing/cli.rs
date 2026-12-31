@@ -1,4 +1,6 @@
 //! backtrail missing
+use super::gap::look;
+use super::records::{Skip, skips};
 use super::{Gone, Place, Said, Silence, admitted, gone, silences, without_log};
 use crate::clocks::read::Options;
 use crate::clocks::{amount, when};
@@ -32,6 +34,16 @@ pub fn lacks(o: &Opened, g: &Gone) -> String {
     let by = g.by.iter().map(|&n| o.logs[n].name.as_str()).collect::<Vec<_>>().join(", ");
     format!("{} lacks {} connections{} that {by} saw from {} to {}; it normally has {:.0}% of them", o.logs[g.log].name, g.count,
         g.port.map_or(String::new(), |p| format!(" on port {p}")), when(g.from), when(g.to), 100.0 * g.usual)
+}
+
+pub fn skipped(o: &Opened, s: &Skip) -> String {
+    let name = &o.logs[s.log].name;
+    format!("{name}: {} record number{} of its {} log {} not here, between line {} ({}) and line {} ({}). {}. Events that were removed look like this, and so do events that were never collected", s.count,
+        if s.count == 1 { "" } else { "s" }, s.channel, if s.count == 1 { "is" } else { "are" }, s.lines.0, when(s.from), s.lines.1, when(s.to), match s.others {
+            0 => "All its other numbers follow each other".into(),
+            1 => "Its numbers skip only once more".into(),
+            n => format!("Its numbers skip {n} more times"),
+        })
 }
 
 pub fn tell(o: &Opened, s: &Silence) -> String {
@@ -68,7 +80,7 @@ pub fn found(o: &Opened) -> Vec<(&'static str, Vec<String>)> {
     let name = |n: usize| o.logs[n].name.as_str();
     let told = admitted(o).iter().map(|s| said(o, s)).collect();
     let quiet = silences(o);
-    let gaps = quiet.iter().map(|s| tell(o, s)).collect();
+    let gaps = quiet.iter().map(|s| tell(o, s) + &look(o, s).iter().map(|x| format!("\n      {x}")).collect::<String>()).collect();
     let gone = gone(o, &quiet);
     let mut rows: Vec<String> = gone.iter().map(|g| lacks(o, g)).collect();
     rows.extend(o.unseen.iter().filter(|r| !gone.iter().any(|g| g.log == r.by) && !quiet.iter().any(|s| s.log == r.by)).map(|r| {
@@ -79,7 +91,7 @@ pub fn found(o: &Opened) -> Vec<(&'static str, Vec<String>)> {
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         format!("{}: {} to it, {} from it, {} on the other side", o.found.names.name(d.device), plural(d.taken, "connection"), d.opened, plural(d.peers, "device"))
     }).collect();
-    vec![("The logs say so themselves", told), ("Unusual silences", gaps), ("Lines that another log should have too", rows), ("Devices that appear here but have no log of their own", devices)]
+    vec![("The logs say so themselves", told), ("Unusual silences", gaps), ("Record numbers that are missing", skips(o).iter().map(|s| skipped(o, s)).collect()), ("Lines that another log should have too", rows), ("Devices that appear here but have no log of their own", devices)]
 }
 
 fn text(s: &str) -> String {
@@ -101,13 +113,15 @@ fn document(o: &Opened) -> String {
     let list = |v: Vec<String>| format!("[{}]", v.join(","));
     let said = admitted(o).iter().map(|s| format!("\n    {{\"log\": {}, \"line\": {}, \"utc\": \"{}\", \"what\": {}}}", name(s.log), s.line, when(s.t), text(s.what))).collect();
     let quiet = silences(o);
-    let gaps = quiet.iter().map(|s| format!("\n    {{\"log\": {}, \"from\": \"{}\", \"to\": \"{}\", \"where\": \"{}\", \"longest_other_s\": {:.1}, \"lines_in_other_logs\": {}, \"device_active\": {}, \"others_quiet_too\": {}}}",
-        name(s.log), when(s.from), when(s.to), match s.place { Place::Begin => "begin", Place::Middle => "middle", Place::End => "end" }, s.longest, s.others, s.active, s.everywhere)).collect();
+    let gaps = quiet.iter().map(|s| format!("\n    {{\"log\": {}, \"from\": \"{}\", \"to\": \"{}\", \"where\": \"{}\", \"longest_other_s\": {:.1}, \"lines_in_other_logs\": {}, \"device_active\": {}, \"others_quiet_too\": {}, \"around\": {}}}",
+        name(s.log), when(s.from), when(s.to), match s.place { Place::Begin => "begin", Place::Middle => "middle", Place::End => "end" }, s.longest, s.others, s.active, s.everywhere, list(look(o, s).iter().map(|x| text(x)).collect()))).collect();
+    let skips = skips(o).iter().map(|s| format!("\n    {{\"log\": {}, \"channel\": {}, \"records\": {}, \"after_line\": {}, \"before_line\": {}, \"from\": \"{}\", \"to\": \"{}\", \"other_skips\": {}}}",
+        name(s.log), text(&s.channel), s.count, s.lines.0, s.lines.1, when(s.from), when(s.to), s.others)).collect();
     let mut rows: Vec<String> = gone(o, &quiet).iter().map(|g| format!("\n    {{\"missing_in\": {}, \"seen_by\": {}, \"port\": {}, \"connections\": {}, \"from\": \"{}\", \"to\": \"{}\"}}", name(g.log), list(g.by.iter().map(|&n| name(n)).collect()),
         g.port.map_or("null".into(), |p| p.to_string()), g.count, when(g.from), when(g.to))).collect();
     rows.extend(o.unseen.iter().map(|r| format!("\n    {{\"log\": {}, \"missing_in\": {}, \"lines\": {:?}}}", name(r.log), name(r.by), r.lines)));
     let devices = without_log(o).iter().map(|d| format!("\n    {{\"device\": {}, \"to_it\": {}, \"from_it\": {}, \"peers\": {}}}", text(o.found.names.name(d.device)), d.taken, d.opened, d.peers)).collect();
-    format!("{{\n  \"said_so\": {},\n  \"silences\": {},\n  \"missing_lines\": {},\n  \"devices_without_log\": {}\n}}\n", list(said), list(gaps), list(rows), list(devices))
+    format!("{{\n  \"said_so\": {},\n  \"silences\": {},\n  \"skipped_records\": {},\n  \"missing_lines\": {},\n  \"devices_without_log\": {}\n}}\n", list(said), list(gaps), list(skips), list(rows), list(devices))
 }
 
 pub fn run(args: Vec<String>) {

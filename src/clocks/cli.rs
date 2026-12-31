@@ -19,6 +19,7 @@ A Hayabusa timeline counts as one log for each computer in it, called by the com
 
   --first NAME:LINE NAME:LINE   which of two lines happened first?
   --timeline FILE.csv           write every line on one clock, with its uncertainty
+  --timesketch FILE.csv         the same for Timesketch, with passwords hidden
   --json FILE.json              write the findings for other programs
   --trust NAME                  a log whose clock you know was right
   --late NAME=SECONDS           you know this log always writes things down this much late
@@ -209,7 +210,8 @@ fn findings(c: &Clocks, trusted: bool) -> String {
         list((0..c.logs.len()).filter(|n| !c.paths.contains_key(n)).map(name)), own.join(", "), list(changes), list(odd), list(unseen), list(pairs))
 }
 
-fn timeline(c: &Clocks, path: &str, threads: usize) -> std::io::Result<()> {
+/// `sketch`: with the columns Timesketch asks for.
+fn timeline(c: &Clocks, path: &str, sketch: bool, threads: usize) -> std::io::Result<()> {
     let numbers: Vec<usize> = (0..c.logs.len()).collect();
     let mut rows: Vec<(f64, Option<(f64, f64)>, usize, &Event)> = parallel(&numbers, threads, |&n| {
         c.logs[n].events.iter().map(|e| {
@@ -224,6 +226,13 @@ fn timeline(c: &Clocks, path: &str, threads: usize) -> std::io::Result<()> {
         let mut out = String::with_capacity(part.len() * 180);
         for (_, p, n, e) in part.iter() {
             let raw = String::from_utf8_lossy(e.raw);
+            if sketch {
+                let (t, pm) = p.map_or((e.t, String::new()), |p| (p.0, format!("{:.1}", p.1)));
+                let micros = (t * 1e6).round_ties_even() as i64;
+                let _ = write!(out, "{},{}.{:06}+00:00,Event Logged,{},{},{pm},{},{}\r\n", cell(&crate::changed::settings::clean(&raw)), when(t).replacen(' ', "T", 1), micros.rem_euclid(1_000_000),
+                    cell(&c.logs[*n].name), e.line, if p.is_some() { "yes" } else { "no" }, when(e.t));
+                continue;
+            }
             // a leading = + - @ would run as a formula when the file is opened in a spreadsheet
             let safe = if raw.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{raw}") } else { raw.into_owned() };
             let (at, pm, yes) = p.map_or((String::new(), String::new(), "no"), |p| (when(p.0), format!("{:.1}", p.1), "yes"));
@@ -232,7 +241,7 @@ fn timeline(c: &Clocks, path: &str, threads: usize) -> std::io::Result<()> {
         out
     });
     let mut f = std::fs::File::create(path)?;
-    f.write_all(b"corrected_utc,plus_minus_s,placed,log,line,time_as_written_utc,text\r\n")?;
+    f.write_all(if sketch { b"message,datetime,timestamp_desc,log,line,plus_minus_s,placed,time_as_written_utc\r\n" } else { &b"corrected_utc,plus_minus_s,placed,log,line,time_as_written_utc,text\r\n"[..] })?;
     texts.iter().try_for_each(|t| f.write_all(t.as_bytes()))
 }
 
@@ -243,7 +252,7 @@ fn stop(why: &str) -> ! {
 
 pub fn run(args: Vec<String>) {
     let (mut files, mut late) = (Vec::<String>::new(), Vec::<String>::new());
-    let (mut trust, mut first, mut csv, mut json, mut year) = (None, None, None, None, None);
+    let (mut trust, mut first, mut csv, mut sketch, mut json, mut year) = (None, None, None, None, None, None);
     let (mut delay, mut tz) = (DELAY, 0.0f64);
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
@@ -262,6 +271,7 @@ pub fn run(args: Vec<String>) {
                 first = Some((x, args.next().unwrap_or_else(|| stop("--first needs two places"))));
             }
             "--timeline" => csv = Some(next()),
+            "--timesketch" => sketch = Some(next()),
             "--json" => json = Some(next()),
             "--late" => late.push(next()),
             "--delay" => delay = number(next()),
@@ -312,7 +322,7 @@ pub fn run(args: Vec<String>) {
             Ok(split) => split,
         };
         let (none, mine): (Vec<_>, Vec<_>) = split.logs.into_iter().map(|x| x.0).partition(|l| l.name == NOBODY || l.name == SEVERAL);
-        let _ = writeln!(out, "  a Hayabusa timeline of {} computer{}: {}", mine.len(), if mine.len() == 1 { "" } else { "s" },
+        let _ = writeln!(out, "  {} of {} computer{}: {}", split.what, mine.len(), if mine.len() == 1 { "" } else { "s" },
             mine.iter().map(|l| format!("{} ({})", l.name, l.events.len())).collect::<Vec<_>>().join(", "));
         if !split.merged.is_empty() {
             let _ = writeln!(out, "  {} alerts were about an event that already had one", split.merged.len());
@@ -377,8 +387,8 @@ pub fn run(args: Vec<String>) {
             }
         };
     }
-    if let Some(p) = csv {
-        timeline(&c, &p, threads).unwrap_or_else(|e| stop(&format!("cannot write {p}: {e}")));
+    for (p, sketch) in [(csv, false), (sketch, true)].into_iter().filter_map(|x| Some((x.0?, x.1))) {
+        timeline(&c, &p, sketch, threads).unwrap_or_else(|e| stop(&format!("cannot write {p}: {e}")));
         let _ = writeln!(out, "\nWrote {p}. Rows marked placed=no sit at their own, unchecked time.");
     }
     if let Some(p) = json {

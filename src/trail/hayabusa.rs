@@ -12,6 +12,7 @@ pub struct Split {
     pub logs: Vec<(Log, Table)>,       // one for each computer
     pub homes: Vec<(String, String)>,  // a computer, and an address it was seen with
     pub merged: HashMap<u32, u32>,     // lines of alerts about an event that already had one, and the line that was kept
+    pub what: &'static str,
 }
 
 /// Rows that belong to no single computer, and so to no single clock.
@@ -183,7 +184,9 @@ pub fn split(log: Log, table: &Table) -> Split {
         let corrected = log.notes.corrected.iter().filter(|c| lines_of[&name].contains(&c.0)).copied().collect();
         (Log { name, events, skipped: 0, notes: Notes { corrected, servers: Vec::new() } }, table)
     }).collect();
-    Split { logs, homes, merged }
+    // raw events have no level; only a timeline judges them
+    let judged = table.values().next().is_none_or(|r| r.iter().any(|x| x.0 == "Level"));
+    Split { logs, homes, merged, what: if judged { "a Hayabusa timeline" } else { "Windows events" } }
 }
 
 /// The address each computer had most of the time, and the computer each address belonged to. Only clear cases.

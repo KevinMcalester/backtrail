@@ -2,7 +2,7 @@
 use std::io::Write as _;
 
 /// How the files that backtrail writes itself begin.
-const OURS: [&str; 5] = ["{\n  \"start\":", "{\n  \"device\":", "{\n  \"reference\":", "{\n  \"said_so\":", "corrected_utc,plus_minus_s,"];
+const OURS: [&str; 6] = ["{\n  \"start\":", "{\n  \"device\":", "{\n  \"reference\":", "{\n  \"said_so\":", "corrected_utc,plus_minus_s,", "message,datetime,timestamp_desc,log,"];
 
 /// True if this file may be written: it is new or empty, or backtrail wrote it before.
 fn free(path: &str) -> bool {
@@ -13,8 +13,8 @@ fn free(path: &str) -> bool {
 pub fn taken(args: &[String]) -> Option<&str> {
     args.iter().enumerate().find_map(|(i, a)| {
         let path = match a.split_once('=') {
-            Some(("--json" | "--timeline", p)) => p,
-            _ if a == "--json" || a == "--timeline" => args.get(i + 1)?,
+            Some(("--json" | "--timeline" | "--timesketch", p)) => p,
+            _ if a == "--json" || a == "--timeline" || a == "--timesketch" => args.get(i + 1)?,
             _ => return None,
         };
         (!free(path)).then_some(path)
