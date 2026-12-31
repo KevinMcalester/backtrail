@@ -1,0 +1,56 @@
+# A tag such as v0.3.0 builds the program for every system and puts the files on the releases page.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: linux-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: macos-x86_64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: macos-aarch64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - name: the tag is the version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: cargo test --release
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: pack
+        run: |
+          mkdir out && cp man/backtrail.1 LICENSE README.md out/
+          cp target/${{ matrix.target }}/release/backtrail* out/ && rm -f out/*.d out/*.pdb
+          if [ "$RUNNER_OS" = Windows ]; then
+            cd out && 7z a ../backtrail-${{ matrix.name }}.zip .
+          else
+            tar -czf backtrail-${{ matrix.name }}.tar.gz -C out .
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: backtrail-*
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum backtrail-* > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" backtrail-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "backtrail ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

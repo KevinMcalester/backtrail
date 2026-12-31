@@ -1,0 +1,189 @@
+.\" SPDX-License-Identifier: AGPL-3.0-or-later
+.TH BACKTRAIL 1 2026-12-31 "backtrail 0.2.1" "User Commands"
+.SH NAME
+backtrail \- find out where a network problem started, from the logs alone
+.SH SYNOPSIS
+.SY backtrail
+.I LOG
+.RI [ LOG\~ .\|.\|.\&]
+.BI \-\-problem\~ NAME : LINE
+.RI [ options ]
+.YS
+.SY "backtrail clocks"
+.RI [ options ]
+.I LOG LOG
+.RI [ LOG\~ .\|.\|.\&]
+.YS
+.SY "backtrail trace"
+.RI [ options ]
+.I LOG
+.RI [ LOG\~ .\|.\|.\&]
+.YS
+.SY "backtrail changed"
+.RI [ options ]
+.I LOG
+.RI [ LOG\~ .\|.\|.\&]
+.YS
+.SY "backtrail missing"
+.RI [ options ]
+.I LOG
+.RI [ LOG\~ .\|.\|.\&]
+.YS
+.SH DESCRIPTION
+The computer that shows a problem is often just the last one it reached.
+.B backtrail
+puts the logs of several devices on one clock, follows the problem back device by device, and shows what was new where it started.
+It also points out when part of a log is missing.
+.PP
+Without a command it does the whole case in a row: clocks, trail, and what changed.
+.PP
+Log files are only read, never changed or sent anywhere.
+The result is a lead to check, not proof.
+.PP
+It reads Suricata EVE and other JSON lines, Zeek, syslog, firewall logs, web server logs, CSV with a time column, Windows timelines made by Hayabusa, and most text logs with a date.
+Each
+.I LOG
+is a file, or
+.IR NAME = FILE
+to give it another name in the output.
+.SH COMMANDS
+.TP
+.B clocks
+Whose clock is wrong, and which of two lines came first.
+.TP
+.B trace
+Follow a problem back to the device it started on.
+.TP
+.B changed
+What was new on a device around a time: a program, an account, an address, a port, or something that went quiet.
+.TP
+.B missing
+What these logs can't show: silences, lines only other logs have, cleared logs, and devices without a log.
+.SH OPTIONS
+.SS Where the problem is
+For the whole case and
+.BR trace :
+give the line, or the device and the time.
+.B \-\-device
+can also be added to
+.B \-\-problem
+to say which device the line is about.
+.TP
+.BI \-\-problem\~ NAME : LINE
+The log line where you noticed the problem.
+.TP
+.BI \-\-device\~ ADDRESS
+The device.
+.TP
+.BI \-\-when\~ TIME
+When, such as 2026-06-01T09:30:00.
+.SS For every command
+.TP
+.BI \-\-trust\~ NAME
+A log whose clock you know was right.
+.TP
+.BI \-\-tz\~ HOURS
+Time zone of lines that do not say one.
+The default is UTC.
+.TP
+.BI \-\-year\~ YEAR
+Year for logs that do not say one.
+The default comes from the file date.
+.TP
+.B \-\-help
+Show the options of a command and stop.
+.TP
+.B \-\-version
+Show the version and stop, without a command or with
+.BR clocks .
+.SS For every command except clocks
+.TP
+.BI \-\-is\~ NAME = ADDRESS
+This log was written by the device with this address.
+.SS For the whole case
+.TP
+.BI \-\-report\~ FILE.html
+Also write the case on one page, to hand to someone.
+Passwords it recognises are hidden, but read the page before you pass it on.
+.SS For a single command
+.TP
+.BI \-\-json\~ FILE.json
+Write the findings for other programs.
+.SS For changed and the whole case
+.TP
+.BI \-\-window\~ MINUTES
+How far to look on both sides of the time.
+The default is 60.
+.TP
+.BI \-\-settings\~ "BEFORE AFTER"
+Also compare two copies of a settings file or folder.
+.SS For changed only
+It needs
+.B \-\-device
+and
+.BR \-\-when ,
+or:
+.TP
+.BI \-\-trace\~ FILE.json
+What
+.B backtrail trace \-\-json
+wrote: its starting device and time.
+.SS For clocks only
+.TP
+.BI \-\-first\~ "NAME" : "LINE NAME" : LINE
+Which of these two lines happened first?
+.TP
+.BI \-\-timeline\~ FILE.csv
+Write every line on one clock, with its uncertainty.
+.TP
+.BI \-\-late\~ NAME = SECONDS
+You know this log always writes things down this much late.
+.TP
+.BI \-\-delay\~ SECONDS
+How late a log may write something down.
+The default is 2.
+.SH EXIT STATUS
+.TP
+.B 0
+It ran and wrote its findings, also when the answer is that it cannot tell.
+.TP
+.B 1
+No log shows any connection of the device, so there is nothing to follow.
+.TP
+.B 2
+An option was wrong, or a file could not be read or written.
+.SH EXAMPLES
+The whole case, from line 36 of pc\-12's own log, with a page to hand over:
+.PP
+.EX
+backtrail *.log \-\-problem pc\-12.log:36 \-\-device 10.0.1.12 \-\-report case.html
+.EE
+.PP
+Which of two lines happened first?
+.PP
+.EX
+backtrail clocks firewall.log pc\-12.log \-\-first firewall.log:10 pc\-12.log:36
+.EE
+.PP
+What was new on a device around half past nine?
+.PP
+.EX
+backtrail changed *.log \-\-device 10.0.1.9 \-\-when 2026\-06\-01T09:30:00
+.EE
+.PP
+Is part of a log missing?
+.PP
+.EX
+backtrail missing *.log
+.EE
+.SH CAVEATS
+It can't see what no log wrote down: a step through a device without logs ends the trail.
+Trails that wait for hours between steps, or that pass through a server that gets the same kind of connection all day, often stop early.
+.SH BUGS
+Report them at
+.UR https://github.com/KevinMcalester/backtrail/issues
+.UE .
+.SH COPYRIGHT
+Copyright (C) 2026 KevinMcalester.
+Licence: AGPL\-3.0\-or\-later.
+There is no warranty.

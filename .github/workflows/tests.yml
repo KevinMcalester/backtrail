@@ -24,3 +24,11 @@ jobs:
           cd examples/office && "$B" *.log --problem pc-12.log:36 --device 10.0.1.12 | grep "10.0.1.9 is the earliest device"
           cd ../windows && "$B" timeline.csv --problem timeline.csv:1297 | grep "PC-11 (10.0.2.11) is the earliest device"
           cd ../hole && "$B" missing *.log | grep "srv-2.log wrote nothing for 2 h"
+      - name: the installer works, and the man page can be read
+        if: runner.os != 'Windows'
+        run: |
+          PREFIX="$RUNNER_TEMP/here" ./install.sh
+          "$RUNNER_TEMP/here/bin/backtrail" --version
+          man "$RUNNER_TEMP/here/share/man/man1/backtrail.1" | col -b | grep "find out where a network problem started"
+          PREFIX="$RUNNER_TEMP/here" ./install.sh --remove
+          test ! -e "$RUNNER_TEMP/here/bin/backtrail"

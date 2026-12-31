@@ -70,7 +70,20 @@ A timeline holds many computers, and each has its own clock, so `backtrail` take
 
 ## Install
 
-With [Rust](https://rustup.rs) installed: `cargo build --release`, then use `target/release/backtrail`.
+**Linux and macOS.** This installs the program and its man page in `~/.local`, for you only, without sudo:
+
+```console
+$ curl -fsSLO https://raw.githubusercontent.com/KevinMcalester/backtrail/main/install.sh
+$ less install.sh          # read it first
+$ bash install.sh
+$ man backtrail
+```
+
+It takes the ready-made build for your system and compares it with its checksum. In a copy of the code, with [Rust](https://rustup.rs) installed, it builds the program itself instead. `bash install.sh --remove` takes both away again.
+
+**Windows.** Get the zip from the [releases page](https://github.com/KevinMcalester/backtrail/releases).
+
+**From the code, anywhere.** `cargo build --release`, then use `target/release/backtrail`.
 
 ## How it works
 

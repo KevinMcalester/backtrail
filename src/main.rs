@@ -23,6 +23,9 @@ For the whole case, say where you noticed the problem:
   --report FILE.html            also write the case on one page, to hand to someone
 It also takes --window and --settings from changed, and --is, --trust, --tz and --year.
 
+Example, for a problem noticed at line 36 of pc-12's own log:
+  backtrail *.log --problem pc-12.log:36 --device 10.0.1.12 --report case.html
+
 Each command explains its options with --help. --version shows the version.";
 
 fn stop(why: &str) -> ! {
