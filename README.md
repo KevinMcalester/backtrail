@@ -2,7 +2,7 @@
 
 **Something went wrong on a network. Where did it start?**
 
-You have logs from a firewall, some servers and a few computers. Their clocks disagree, and the trouble showed up on a device that may only be the last in a row. `backtrail` puts the logs on one clock, follows the problem back from device to device, and shows what was new where it started. When the logs can't answer, it says so.
+You have logs from a firewall, some servers and a few computers. Their clocks disagree, and the trouble showed up on a device that may only be the last in a row. `backtrail` puts the logs on one clock, follows the problem back from device to device, and shows what was new where it started. You get the whole story on one page. When the logs can't answer, it says so.
 
 One program, no dependencies, no setup. Your files are only read. Nothing is changed, and nothing is sent anywhere.
 
@@ -41,11 +41,11 @@ What changed on 10.0.1.9 around 2026-05-28 23:55:24
 
 | Command | What it answers |
 |---|---|
-| `backtrail LOGS --problem NAME:LINE` | The whole case, all three below in a row |
-| `backtrail clocks LOGS` | Whose clock is wrong? Which of two lines came first? |
+| `backtrail LOGS --problem NAME:LINE` | The whole case: clocks, trail, changes and gaps |
+| `backtrail clocks LOGS` | Whose clock is wrong? Which of two lines came first? Can also write every line on one clock, for a spreadsheet (`--timeline`) or for [Timesketch](https://timesketch.org) (`--timesketch`) |
 | `backtrail trace LOGS --problem NAME:LINE` | Which device did it start on? |
 | `backtrail changed LOGS --device ADDRESS --when TIME` | What was new there: a program, an account, an address, a port, or something that went quiet? Compares settings folders too, with `--settings BEFORE AFTER` |
-| `backtrail missing LOGS` | What can't these logs show? Silences, lines only other logs have, cleared logs, and devices without a log |
+| `backtrail missing LOGS` | What can't these logs show? Silences and what went on meanwhile, lines only other logs have, cleared logs, skipped record numbers in Windows logs, and devices without a log |
 
 Add `--report case.html` to the whole case to get it on one page, for someone who wasn't there ([example](examples/office/report.html)). Passwords it recognises are hidden, but read the page before you pass it on.
 
@@ -53,16 +53,18 @@ Each one explains its options with `--help`. It reads Suricata EVE and other JSO
 
 ### Windows
 
-Turn event logs into a timeline with [Hayabusa](https://github.com/Yamato-Security/hayabusa), then hand it over, alone or next to other logs:
+Hand over the events as JSON lines from NXLog, Winlogbeat or `evtx_dump`, or turn event logs into a timeline with [Hayabusa](https://github.com/Yamato-Security/hayabusa). Either way, alone or next to other logs:
 
 ```console
-$ hayabusa csv-timeline -d logs -o timeline.csv
+$ hayabusa dfir-timeline -d logs -o timeline.csv      # before version 4: csv-timeline
 $ backtrail timeline.csv firewall.log --problem timeline.csv:1204 --report case.html
 ```
 
 ![A Windows timeline, traced back through four computers](demo/windows.gif)
 
-A timeline holds many computers, and each has its own clock, so `backtrail` takes it apart into one log per computer. It reads CSV and JSON lines (`json-timeline -L`) with Hayabusa's normal, ISO 8601 or RFC 3339 times. The `clocks` command still treats a timeline as one log.
+Such a file holds many computers, and each has its own clock, so `backtrail` takes it apart into one log per computer. It reads Hayabusa's CSV and JSON lines, in all its layouts and time styles. If you can choose, use `--iso-8601`.
+
+Windows writes down more than connections, and the trail uses it: which account signed in from where, which sign-in a program ran in, which program started it, and who installed the service behind it. With raw events this often leads straight to the right sign-in, without guessing.
 
 ### Is something missing?
 
@@ -88,9 +90,9 @@ It takes the ready-made build for your system and compares it with its checksum.
 ## How it works
 
 1. **Clocks.** Lines in two logs that mention the same uncommon thing show how far apart the clocks are. ([whoseclock](https://github.com/KevinMcalester/whoseclock) is this part on its own.)
-2. **Trail.** For every connection that reached the device before the problem, it works out the chance that something this rare came this soon before by accident. Regular traffic scores badly, a one-off just before scores well. If one candidate clearly stands out, it steps back to that device and starts again. If the best one is not quite unusual enough, it stops there and names it as a weak lead. In made-up tests about half of those were right.
+2. **Trail.** For every connection that reached the device before the problem, it works out the chance that something this rare came this soon before by accident. Regular traffic scores badly, a one-off just before scores well. The same account on both devices, or a program that ran in the very sign-in a connection opened, counts for it. If one candidate clearly stands out, it steps back to that device and starts again. If the best one is not quite unusual enough, it stops there and names it as a weak lead. In made-up tests about half of those were right.
 3. **Changes.** It learns which kinds of lines a device normally writes and which values they hold, and lists what was new around that time, most unusual first.
-4. **Holes.** A silence counts as unusual if it is far longer than that log's other pauses, or if other logs saw the device at work meanwhile. Quiet nights don't count.
+4. **Holes.** A silence counts as unusual if it is far longer than that log's other pauses, or if other logs saw the device at work meanwhile. Quiet nights don't count. For each silence it also looks at what the device did meanwhile for the first time, and at what was new when its log came back.
 
 ## How often is it right?
 
