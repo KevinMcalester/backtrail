@@ -54,7 +54,7 @@ fn tell(tr: &Tracer, c: &Candidate, device: u32, out: &mut String) {
         if c.sure { "" } else { " (too close for the clocks to be sure of the order)" },
         if c.usual == 1 { if same > 1 { format!("the only time, a burst of {same},") } else { "the only time".into() } } else { format!("{} separate times", c.usual) }, chance(c.chance));
     if c.session {
-        let _ = writeln!(out, "       what happened on {d} ran in the very session that this sign-in opened");
+        let _ = writeln!(out, "       what happened on {d} goes back to this very sign-in, by its session number");
     }
     if let Some(a) = &c.account {
         let _ = writeln!(out, "       the account {a} signed in from there, and it is the account in the lines about {d}");

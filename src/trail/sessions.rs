@@ -1,16 +1,28 @@
 //! Windows gives every sign-in a number, and what is started in it carries that number. So a line about a program can lead
 //! straight to the sign-in it ran in, and to the device that came from. No chance is involved here.
+//! A program that a service started runs in a session of its own; there the way goes on with whoever installed the service.
 use super::links::Named;
 use crate::clocks::read::Log;
 use std::collections::HashMap;
 
 /// Log, and the event's place in it.
 type At = (usize, u32);
+type Row = [(String, String)];
+
+const UP: usize = 12; // programs that started programs
+const START: f64 = 60.0; // seconds: the line about installing a service may come this much after the service's start
 
 #[derive(Default)]
 pub struct Sessions {
-    of: HashMap<At, u64>,             // the session a line is about
+    of: HashMap<At, Vec<u64>>,               // the session a line is about, and those behind it
     opened: HashMap<(usize, u64), Vec<u32>>, // the sign-ins over the network that opened it, oldest first
+}
+
+/// A program that was started: its session, the program that started it, and whether that was the service manager.
+struct Program<'a> {
+    session: Option<u64>,
+    parent: Option<&'a str>,
+    service: Option<(f64, String)>,
 }
 
 fn number(row: &[(String, String)], keys: &[&str]) -> Option<u64> {
@@ -20,32 +32,61 @@ fn number(row: &[(String, String)], keys: &[&str]) -> Option<u64> {
     (n > 0x3ff).then_some(n)
 }
 
-fn guid(row: &[(String, String)]) -> Option<&str> {
-    row.iter().find(|x| x.0.eq_ignore_ascii_case("ProcessGuid") || x.0 == "PGUID").map(|x| x.1.as_str())
+fn value<'a>(row: &'a Row, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| row.iter().find(|x| x.0.eq_ignore_ascii_case(k))).map(|x| x.1.as_str())
+}
+
+/// "%SystemRoot%\\tool.exe -k x" and "C:\\Windows\\TOOL.exe" are the same program.
+fn file(path: &str) -> String {
+    let low = path.to_lowercase();
+    let end = low.find(".exe").map_or(low.len(), |i| i + 4);
+    low[..end].rsplit(['\\', '/']).next().unwrap_or("").trim_matches('"').to_string()
 }
 
 pub fn collect(logs: &[Log], named: &Named) -> Sessions {
     let mut s = Sessions::default();
     for (n, log) in logs.iter().enumerate().filter(|x| !named[x.0].is_empty()) {
-        let mut programs: HashMap<&str, u64> = HashMap::new();
-        let rows = || log.events.iter().enumerate().filter_map(|(at, e)| Some((at as u32, named[n].get(&e.line)?.as_slice())));
-        for (at, row) in rows() {
-            let event = row.iter().find(|x| x.0 == "EventID").map_or("", |x| x.1.as_str());
-            if event == "4624" {
-                if let Some(id) = number(row, &["TargetLogonId", "TgtLID", "LID"]).filter(|_| row.iter().any(|x| x.0 == "src_ip")) {
-                    s.opened.entry((n, id)).or_default().push(at);
+        let mut programs: HashMap<&str, Program> = HashMap::new();
+        let mut installed: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
+        let rows = || log.events.iter().enumerate().filter_map(|(at, e)| Some((at as u32, e.t, named[n].get(&e.line)?.as_slice())));
+        for (at, t, row) in rows() {
+            let own = number(row, &["LogonId", "LID", "SubjectLogonId"]);
+            match value(row, &["EventID"]).unwrap_or("") {
+                "4624" => {
+                    if let Some(id) = number(row, &["TargetLogonId", "TgtLID", "LID"]).filter(|_| row.iter().any(|x| x.0 == "src_ip")) {
+                        s.opened.entry((n, id)).or_default().push(at);
+                    }
                 }
-            } else if let Some(id) = number(row, &["LogonId", "LID", "SubjectLogonId", "TargetLogonId"]) {
-                s.of.insert((n, at), id);
-                if let Some(g) = guid(row) {
-                    programs.insert(g, id);
+                "4697" => {
+                    if let (Some(f), Some(id)) = (value(row, &["ServiceFileName", "Path"]), own) {
+                        installed.entry(file(f)).or_default().push((t, id));
+                    }
                 }
+                "1" => {
+                    if let Some(g) = value(row, &["ProcessGuid", "PGUID"]) {
+                        let by_manager = value(row, &["ParentImage"]).is_some_and(|p| file(p) == "services.exe");
+                        let service = value(row, &["Image", "Proc"]).filter(|_| by_manager).map(|f| (t, file(f)));
+                        programs.insert(g, Program { session: own, parent: value(row, &["ParentProcessGuid", "ParentPGUID"]), service });
+                    }
+                }
+                _ => {}
             }
         }
-        // what a program did later names the program, not the session
-        for (at, row) in rows() {
-            if let Some(id) = guid(row).and_then(|g| programs.get(g)) {
-                s.of.entry((n, at)).or_insert(*id);
+        for (at, _, row) in rows() {
+            // a program started for someone else is about both
+            let mut all: Vec<u64> = [&["LogonId", "LID", "SubjectLogonId"][..], &["TargetLogonId"]].iter().filter_map(|k| number(row, k)).collect();
+            let mut g = value(row, &["ProcessGuid", "PGUID"]);
+            for _ in 0..UP {
+                let Some(p) = g.and_then(|g| programs.get(g)) else { break };
+                all.extend(p.session);
+                if let Some((t, f)) = &p.service {
+                    all.extend(installed.get(f).and_then(|i| i.iter().rfind(|x| x.0 <= t + START)).map(|x| x.1));
+                }
+                g = p.parent;
+            }
+            if !all.is_empty() {
+                all.dedup();
+                s.of.insert((n, at), all);
             }
         }
     }
@@ -53,9 +94,10 @@ pub fn collect(logs: &[Log], named: &Named) -> Sessions {
 }
 
 impl Sessions {
-    /// The sign-ins over the network that opened the sessions these lines are about.
+    /// The sign-ins over the network behind these lines: for each line, those of the nearest session that has any.
     pub fn behind(&self, lines: &[At]) -> Vec<At> {
-        lines.iter().filter_map(|l| Some((l.0, self.opened.get(&(l.0, *self.of.get(l)?))?))).flat_map(|(n, all)| all.iter().map(move |&at| (n, at))).collect()
+        let nearest = |l: &At| self.of.get(l)?.iter().find_map(|id| self.opened.get(&(l.0, *id))).map(|all| (l.0, all));
+        lines.iter().filter_map(nearest).flat_map(|(n, all)| all.iter().map(move |&at| (n, at))).collect()
     }
 }
 
@@ -72,11 +114,15 @@ mod tests {
             vec![("EventID", "3"), ("ProcessGuid", "{7}")],
             vec![("EventID", "1"), ("LogonId", "0x3e7"), ("ProcessGuid", "{8}")],
             vec![("EventID", "3"), ("ProcessGuid", "{8}")],
+            // a service installed over the network, and the program it started for someone
+            vec![("EventID", "1"), ("LogonId", "0x3e7"), ("ProcessGuid", "{9}"), ("Image", "C:\\Windows\\TOOL.exe"), ("ParentImage", "C:\\Windows\\System32\\services.exe")],
+            vec![("EventID", "4697"), ("SubjectLogonId", "0x1a2b3"), ("ServiceFileName", "%SystemRoot%\\tool.exe -k x")],
+            vec![("EventID", "1"), ("LogonId", "0x99999"), ("ProcessGuid", "{10}"), ("ParentProcessGuid", "{9}")],
         ];
         let events = (0..rows.len() as u32).map(|i| Event::made(f64::from(i), i + 1, "", "")).collect();
         let logs = [Log { name: "PC-2".into(), events, skipped: 0, notes: Default::default() }];
         let named = vec![rows.iter().enumerate().map(|(i, r)| (i as u32 + 1, r.iter().map(|x| (x.0.to_string(), x.1.to_string())).collect())).collect()];
         let s = collect(&logs, &named);
-        assert_eq!([1, 2, 3, 4].map(|at| s.behind(&[(0, at)])), [vec![(0, 0)], vec![(0, 0)], vec![], vec![]]);
+        assert_eq!([1, 2, 7, 3, 4].map(|at| s.behind(&[(0, at)])), [vec![(0, 0)], vec![(0, 0)], vec![(0, 0)], vec![], vec![]]);
     }
 }
