@@ -667,7 +667,7 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
     if found.first().is_none_or(|p| p.0 < MIN_MOMENTS) {
         return unknown("too few moments agree on any one difference");
     }
-    let (mut segments, mut doubt) = (Vec::new(), String::new());
+    let (mut segments, mut used, mut doubt) = (Vec::<Segment>::new(), Vec::new(), String::new());
     let runs = stretches(&found, &points);
     let cut = |q: usize, lo: f64, hi: f64| -> Vec<Pair> { points[found[q].1..found[q].2].iter().filter(|p| lo <= p.tb && p.tb < hi).copied().collect() };
     let mains: Vec<Vec<Pair>> = runs.iter().map(|&(q, lo, hi)| cut(q, lo, hi)).collect();
@@ -737,6 +737,17 @@ pub fn compare(a: &[Event], b: &[Event], ia: &Index, ib: &Index, names: (usize, 
         let here: Vec<Pair> = points.iter().filter(|p| lo <= p.tb && p.tb < hi).copied().collect();
         seg.late = late(&here, &seg, &mut ka, &mut kb, (&known_a, &known_b), [&usual[0], &usual[1]]);
         segments.push(seg);
+        used.push(pick);
+    }
+    // A clock that is set back lives through some time twice. Both stretches cover what both of them match, so nobody picks one blindly.
+    for n in 1..segments.len() {
+        let (end, start) = (segments[n - 1].end, segments[n].start);
+        let back = segments[n - 1].at(end) - segments[n].at(start);
+        if back > WINDOW {
+            let last = cut(used[n - 1], end, end + back).iter().map(|p| p.tb).fold(end, f64::max);
+            let first = cut(used[n], start - back, start).iter().map(|p| p.tb).fold(start, f64::min);
+            (segments[n - 1].end, segments[n].start) = (last, first);
+        }
     }
     if segments.is_empty() {
         return unknown(if doubt.is_empty() { "the agreement rests on only one or two repeated words" } else { &doubt });

@@ -30,7 +30,7 @@ pub struct Clocks<'a> {
     index: Vec<Index>,
     delay: f64,
     pub results: Vec<Compared>,
-    links: Vec<Compared>,
+    links: BTreeMap<(usize, usize), Compared>,
     pub conflicts: BTreeSet<(usize, usize)>,
     pub own: Vec<Own>,
     pub agreeing: Vec<usize>,
@@ -43,11 +43,45 @@ pub struct Clocks<'a> {
     late: Mutex<HashMap<usize, HashMap<String, f64>>>,
 }
 
+fn near(s: &Segment, t: f64) -> bool {
+    let slack = (0.05 * (s.end - s.start)).min(600.0);
+    s.start - slack <= t && t <= s.end + slack
+}
+
+/// The stretch of clock that covers t. Just outside the stretches the closest one will do. Nothing if two could be meant.
 fn pick(segments: &[Segment], t: f64) -> Option<&Segment> {
-    segments.iter().find(|s| {
-        let slack = (0.05 * (s.end - s.start)).min(600.0);
-        s.start - slack <= t && t <= s.end + slack
-    })
+    let only = |fits: &dyn Fn(&&Segment) -> bool| {
+        let mut found = segments.iter().filter(fits);
+        (found.next(), found.next())
+    };
+    match only(&|s| s.start <= t && t < s.end) {
+        (None, _) => Some(only(&|s| near(s, t))).filter(|x| x.1.is_none())?.0,
+        (one, None) => one,
+        _ => None,
+    }
+}
+
+/// Which links to give up because a loop of links contradicts itself. `moments`: what each link rests on.
+/// `loops`: the links of a loop, and whether they agree. A link that some other loop confirms is not to blame.
+fn doubtful(moments: &[usize], loops: &[(Vec<usize>, bool)]) -> BTreeSet<usize> {
+    let fine: BTreeSet<usize> = loops.iter().filter(|l| l.1).flat_map(|l| l.0.iter().copied()).collect();
+    // how much the rest of its loops has to say against a link
+    let against = |x: usize| loops.iter().filter(|l| !l.1 && l.0.contains(&x))
+        .map(|l| l.0.iter().filter(|&&y| y != x).map(|&y| moments[y]).min().unwrap_or(0)).sum::<usize>();
+    let mut bad = BTreeSet::new();
+    for (legs, _) in loops.iter().filter(|l| !l.1) {
+        let mut order = legs.clone();
+        order.sort_by_key(|&x| moments[x]);
+        let blamed: Vec<usize> = order.iter().copied().filter(|x| !fine.contains(x)).collect();
+        match blamed[..] {
+            [x] if moments[x] <= against(x) => bad.extend([x]),
+            // one that rests on far less than the others gives way
+            [x, ..] if x == order[0] && FAR * moments[x] <= moments[order[1]] => bad.extend([x]),
+            [_, _, ..] => bad.extend(blamed),
+            _ => bad.extend(order),
+        }
+    }
+    bad
 }
 
 impl<'a> Clocks<'a> {
@@ -61,14 +95,20 @@ impl<'a> Clocks<'a> {
             let r = parallel(&pairs, threads, |&(a, b)| compare(&logs[a].events, &logs[b].events, &index[a], &index[b], (a, b), inner));
             (r, own.join().expect("reading a log's own evidence"))
         });
-        let links = results.iter().filter(|r| r.ok()).cloned().collect();
+        let links = results.iter().filter(|r| r.ok()).map(|r| ((r.a, r.b), r.clone())).collect();
         let mut c = Clocks {
             logs, index, delay, results, links, conflicts: BTreeSet::new(), own, agreeing: Vec::new(), reference: 0,
             paths: BTreeMap::new(), joined: Vec::new(), odd: Vec::new(), unseen: Vec::new(), partner: Vec::new(), late: Mutex::default(),
         };
-        c.conflicts = c.find_conflicts();
-        let bad = c.conflicts.clone();
-        c.links.retain(|l| !bad.contains(&(l.a, l.b)));
+        // without the links given up there may be other loops to look at
+        loop {
+            let bad = c.find_conflicts();
+            if bad.is_empty() {
+                break;
+            }
+            c.links.retain(|pair, _| !bad.contains(pair));
+            c.conflicts.extend(bad);
+        }
         c.agreeing = c.majority();
         c.reference = trust.or(c.agreeing.first().copied()).unwrap_or_else(|| c.most_linked());
         c.paths = c.find_paths();
@@ -79,7 +119,7 @@ impl<'a> Clocks<'a> {
     }
 
     fn link(&self, a: usize, b: usize) -> Option<&Compared> {
-        self.links.iter().find(|l| (l.a, l.b) == (a, b))
+        self.links.get(&(a, b))
     }
     fn either(&self, a: usize, b: usize) -> Option<&Compared> {
         self.link(a, b).or_else(|| self.link(b, a))
@@ -94,7 +134,7 @@ impl<'a> Clocks<'a> {
         let mut all = self.late.lock().expect("one user at a time");
         let kinds = all.entry(log).or_insert_with(|| {
             let mut kinds: HashMap<String, f64> = HashMap::new();
-            for l in &self.links {
+            for l in self.links.values() {
                 for LateKind { a, b, shift, who, .. } in l.segments.iter().flat_map(|s| &s.late) {
                     let kind = if *who == "a" && l.a == log { a } else if *who == "b" && l.b == log { b } else { continue };
                     let v = kinds.entry(kind.clone()).or_default();
@@ -114,17 +154,11 @@ impl<'a> Clocks<'a> {
         if let Some(l) = self.link(dst, src) {
             return pick(&l.segments, t).map(|s| (t - s.at(t), self.error(s)));
         }
-        let mut found = None;
-        for s in &self.link(src, dst)?.segments {
-            let u = t + s.at(t + s.offset);
-            if pick(std::slice::from_ref(s), u).is_some() {
-                if found.is_some() {
-                    return None; // two answers: the clock was set back over this moment
-                }
-                found = Some((u, self.error(s)));
-            }
-        }
-        found
+        let all: Vec<(f64, &Segment)> = self.link(src, dst)?.segments.iter().map(|s| (t + s.at(t + s.offset), s)).collect();
+        let inside: Vec<_> = all.iter().filter(|(u, s)| s.start <= *u && *u < s.end).collect();
+        let found = if inside.is_empty() { all.iter().filter(|(u, s)| near(s, *u)).collect() } else { inside };
+        // two answers: the clock was set back over this moment
+        (found.len() == 1).then(|| (found[0].0, self.error(found[0].1)))
     }
 
     fn degree(&self, n: usize) -> usize {
@@ -191,7 +225,7 @@ impl<'a> Clocks<'a> {
             if new.is_empty() {
                 return;
             }
-            self.links.extend(new.iter().cloned());
+            self.links.extend(new.iter().map(|r| ((r.a, r.b), r.clone())));
             self.joined.extend(new);
             self.paths = self.find_paths();
         }
@@ -202,7 +236,7 @@ impl<'a> Clocks<'a> {
         let mut partner: Vec<Vec<bool>> = self.logs.iter().map(|l| vec![false; l.events.len()]).collect();
         let mut found = Vec::new();
         let mut kinds: Vec<Option<Kinds>> = self.logs.iter().map(|_| None).collect();
-        for l in self.links.iter().filter(|l| !self.joined.iter().any(|j| j.b == l.b)) {
+        for l in self.links.values().filter(|l| !self.joined.iter().any(|j| j.b == l.b)) {
             let times = |n: usize, to: usize, moved: bool| -> Vec<Option<f64>> {
                 let pieces: Vec<&[Event]> = self.logs[n].events.chunks(8192).collect();
                 parallel(&pieces, threads, |p| p.iter().map(|e| self.step(n, to, e.t).map(|u| if moved { u.0 } else { e.t })).collect::<Vec<_>>()).concat()
@@ -238,7 +272,7 @@ impl<'a> Clocks<'a> {
         let mut found = Vec::new();
         let alone = parallel(&(0..self.logs.len()).collect::<Vec<_>>(), threads, |&n| without_partner(&self.logs[n].events, &self.partner[n], &mut self.kinds(n, 1)));
         let rare = |n: usize, h: u64| self.index[n].count(h) < 20.max(self.logs[n].events.len() / 50);
-        for l in &self.links {
+        for l in self.links.values() {
             if self.joined.iter().any(|j| j.b == l.b) {
                 continue;
             }
@@ -298,34 +332,51 @@ impl<'a> Clocks<'a> {
         out
     }
 
-    /// Three pairs that can't all be right. If one of them rests on far less than the other two, only that one is dropped.
+    /// Does every link in a loop of logs say the same as the way around? Nothing if they never cover the same moment.
+    fn agree(&self, round: &[usize]) -> Option<bool> {
+        let n = round.len();
+        let slack = |l: &Compared| l.segments.iter().map(|s| s.spread).fold(0.0, f64::max) + self.delay;
+        let legs: Vec<&Compared> = (0..n).filter_map(|i| self.either(round[i], round[(i + 1) % n])).collect();
+        let slack: f64 = legs.into_iter().map(slack).sum();
+        (0..n).flat_map(|i| {
+            let mut way: Vec<usize> = (1..=n).map(|k| round[(i + k) % n]).collect(); // from one end of this link to the other
+            let link = self.link(way[n - 1], way[0]).or_else(|| {
+                way.reverse();
+                self.link(way[n - 1], way[0])
+            });
+            link.into_iter().flat_map(|l| &l.segments).flat_map(|s| [0.25, 0.5, 0.75].map(|x| (s, s.start + x * (s.end - s.start)))).filter_map(|(s, t)| {
+                let around = way.windows(2).try_fold(t, |t, w| Some(self.step(w[0], w[1], t)?.0))?;
+                Some((around - (t - s.at(t))).abs() <= slack)
+            }).collect::<Vec<_>>()
+        }).reduce(|x, y| x && y)
+    }
+
+    /// Pairs that can't all be right.
     fn find_conflicts(&self) -> BTreeSet<(usize, usize)> {
-        let (n, mut bad) = (self.logs.len(), BTreeSet::new());
+        let n = self.logs.len();
+        let linked = |x, y| self.either(x, y).is_some();
+        let mut rounds = Vec::new();
         for a in 0..n {
-            for b in a + 1..n {
-                let Some(ab) = self.link(a, b) else { continue };
-                for c in b + 1..n {
-                    let (Some(bc), Some(ac)) = (self.link(b, c), self.link(a, c)) else { continue };
-                    // moments on the clock of c, one in the middle of everything that was matched
-                    let mut at: Vec<f64> = bc.segments.iter().chain(&ac.segments).map(|s| s.mid).collect();
-                    at.extend(ab.segments.iter().flat_map(|x| bc.segments.iter().map(|s| x.mid + s.at(x.mid + s.offset))));
-                    for t in at {
-                        let Some(s) = pick(&bc.segments, t) else { continue };
-                        let via = t - s.at(t);
-                        if let (Some(x), Some(y)) = (pick(&ab.segments, via), pick(&ac.segments, t)) {
-                            let gap = ((via - x.at(via)) - (t - y.at(t))).abs();
-                            if gap > s.spread + x.spread + y.spread + 3.0 * self.delay {
-                                let mut three = [(x.moments, (a, b)), (s.moments, (b, c)), (y.moments, (a, c))];
-                                three.sort_unstable();
-                                let weak = if FAR * three[0].0 <= three[1].0 { 1 } else { 3 };
-                                bad.extend(three[..weak].iter().map(|x| x.1));
-                            }
-                        }
-                    }
+            for c in a + 1..n {
+                let both: Vec<usize> = (a + 1..n).filter(|&b| linked(a, b) && linked(b, c)).collect();
+                if linked(a, c) {
+                    rounds.extend(both.iter().filter(|&&b| b > c).map(|&b| vec![a, c, b]));
+                    continue;
+                }
+                // two logs that could not be compared, but both have the same two neighbours: a loop of four
+                for (i, &b) in both.iter().enumerate() {
+                    rounds.extend(both[i + 1..].iter().filter(|&&d| !linked(b, d)).map(|&d| vec![a, b, c, d]));
                 }
             }
         }
-        bad
+        let numbers: HashMap<(usize, usize), usize> = self.links.keys().enumerate().map(|(i, &pair)| (pair, i)).collect();
+        let loops: Vec<(Vec<usize>, bool)> = rounds.iter().filter_map(|r| {
+            let legs = r.iter().zip(r.iter().cycle().skip(1)).map(|(&x, &y)| numbers[&if self.link(x, y).is_some() { (x, y) } else { (y, x) }]);
+            Some((legs.collect(), self.agree(r)?))
+        }).collect();
+        let moments: Vec<usize> = self.links.values().map(|l| l.segments.iter().map(|s| s.moments).sum()).collect();
+        let bad = doubtful(&moments, &loops);
+        self.links.keys().enumerate().filter(|x| bad.contains(&x.0)).map(|x| *x.1).collect()
     }
 
     /// Logs whose clocks agree, if they are more than half of at least three that could be compared.
@@ -362,7 +413,7 @@ impl<'a> Clocks<'a> {
             if x.1.line == y.1.line {
                 return (0, "that is the same line".into());
             }
-            if self.links.iter().any(|l| (l.a == x.0 || l.b == x.0) && l.segments.len() > 1) {
+            if self.links.values().any(|l| (l.a == x.0 || l.b == x.0) && l.segments.len() > 1) {
                 let (Some(a), Some(b)) = (a, b) else { return (0, "this clock may have jumped around these moments".into()) };
                 if (a.0 - b.0).abs() <= a.1 + b.1 {
                     return (0, "too close together to be sure, since a clock here jumped".into());
@@ -385,5 +436,41 @@ impl<'a> Clocks<'a> {
             return (0, format!("they are {gap:.1} s apart, and the clocks are only known to within {need:.1} s"));
         }
         (ahead(a.0, b.0), format!("{gap:.1} s apart after correction, known to within {need:.1} s"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // six links between four logs: ab ac ad bc bd cd
+    const FOUR: [[usize; 3]; 4] = [[0, 3, 1], [0, 4, 2], [1, 5, 2], [3, 5, 4]];
+
+    fn dropped(moments: &[usize], wrong: &[usize], loops: &[[usize; 3]]) -> Vec<usize> {
+        let loops: Vec<_> = loops.iter().map(|l| (l.to_vec(), !l.iter().any(|x| wrong.contains(x)))).collect();
+        doubtful(moments, &loops).into_iter().collect()
+    }
+
+    #[test]
+    fn one_wrong_link_does_not_take_the_others_with_it() {
+        assert_eq!(dropped(&[50; 6], &[0], &FOUR), [0]);
+        assert_eq!(dropped(&[90, 50, 50, 50, 50, 50], &[0], &FOUR), [0]); // also when it has the most moments
+        assert_eq!(dropped(&[50; 6], &[], &FOUR), []);
+        // nobody can say which of three is wrong, unless one rests on almost nothing
+        assert_eq!(dropped(&[50; 3], &[0], &[[0, 1, 2]]), [0, 1, 2]);
+        assert_eq!(dropped(&[9, 50, 50], &[0], &[[0, 1, 2]]), [0]);
+        // a link with far more behind it than what speaks against it is not simply outvoted
+        assert_eq!(dropped(&[500, 50, 50, 50, 50, 50], &[0], &FOUR), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn the_right_stretch_after_a_jump() {
+        let part = |start: f64, end: f64, offset: f64| Segment { offset, drift: 0.0, start, end, spread: 0.0, moments: 9, rival: 0, examples: Vec::new(), mid: start, late: Vec::new() };
+        let two = [part(0.0, 9000.0, 0.0), part(9000.0, 20000.0, 300.0)];
+        assert_eq!(pick(&two, 9010.0).map(|s| s.offset), Some(300.0));
+        assert_eq!(pick(&two, 8990.0).map(|s| s.offset), Some(0.0));
+        assert_eq!(pick(&two, 20100.0).map(|s| s.offset), Some(300.0));
+        // set back: the clock showed these times twice
+        assert!(pick(&[part(0.0, 9000.0, 0.0), part(8700.0, 20000.0, -300.0)], 8800.0).is_none());
     }
 }
