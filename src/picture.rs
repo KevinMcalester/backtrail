@@ -12,6 +12,7 @@ struct Lane {
     name: String,
     clock: String,
     t: (f64, f64), // when the problem came, and when it went on
+    started: bool, // it began here, with a program, instead of coming from elsewhere
     possible: bool,
     busy: Vec<f64>,
     quiet: Vec<(f64, f64)>,
@@ -48,7 +49,7 @@ pub fn of(tr: &Tracer, steps: &[Step], end: End, own: &[Option<u32>], quiet: &[(
                 },
             }
         });
-        Lane { name: tr.names.name(d).into(), clock, t, possible, busy: logs.iter().flat_map(|&n| times(n)).collect(),
+        Lane { name: tr.names.name(d).into(), clock, t, possible, started: false, busy: logs.iter().flat_map(|&n| times(n)).collect(),
             quiet: quiet.iter().filter(|q| logs.contains(&q.0)).map(|q| (q.1, q.2)).collect() }
     };
     let arrow = |c: &Candidate, to: u32, lanes, err, possible: bool| {
@@ -76,7 +77,9 @@ pub fn of(tr: &Tracer, steps: &[Step], end: End, own: &[Option<u32>], quiet: &[(
         // on the first device it began when the oldest program in the chain was started
         let origin = || tr.programs(steps, steps.len() - 1).last().and_then(|p| tr.placed[p.0.0][p.0.1 as usize]).map_or(s.moment.t, |p| p.0.min(s.moment.t));
         let came = s.chosen.as_ref().map_or_else(origin, |c| tr.links[c.link as usize].t);
-        p.lanes.push(lane(s.moment.device, (came, s.moment.t), false));
+        // with a program to begin with, the wait ends when it connected on, not at the first of a run of such connections
+        let on = if s.chosen.is_none() && came < s.moment.t && steps.len() > 1 { steps[steps.len() - 2].chosen.as_ref().map_or(s.moment.t, |c| tr.links[c.link as usize].t) } else { s.moment.t };
+        p.lanes.push(Lane { started: s.chosen.is_none() && came < s.moment.t, ..lane(s.moment.device, (came, on), false) });
         if let Some(c) = &s.chosen {
             let err = steps.get(steps.len() - i).map_or(0.0, |s| s.moment.err);
             p.arrows.push(arrow(c, s.moment.device, (first + i - 1, first + i), err, false));
@@ -372,7 +375,8 @@ impl Picture {
                 let elapsed = l.t.1 - l.t.0;
 
                 let _ = write!(o,
-                    "<p>Reached <span class=\"stamp\">{}</span> · <b>{} {}</b></p>",
+                    "<p>{} <span class=\"stamp\">{}</span> · <b>{} {}</b></p>",
+                    if l.started { "Started" } else { "Reached" },
                     stamp(l.t.0),
                     safe(&amount(elapsed.abs())),
                     if elapsed < 0.0 { "after it went on, so a clock is off" } else if ends { "before the problem" } else { "before it went on" },

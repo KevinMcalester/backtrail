@@ -112,7 +112,7 @@ These are for version 0.3.0. None of the cases below were used while building it
 
 **Trail, made-up offices.** 360 cases with known answers: 290 right, 11 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 27 of 40. In the 40 cases where nothing had sent the problem, it blamed nobody.
 
-**Changes.** In made-up logs of a day, the planted change was at the top every time. In 3 hours of recorded traffic it was at the top in 12 of 20 tries, and at 20 quiet moments it said nothing. It needs that history: in recordings of an hour or less it found 6 of 40, and at 11 of 40 quiet moments it listed something that meant nothing.
+**Changes.** In made-up logs of a day, the planted change was at the top every time. The recordings above were also used to adjust this part, so expect a little less on others: in the one of 3 hours it was at the top in 12 of 20 tries, and at 20 quiet moments it said nothing. It needs that history: in recordings of an hour or less it found 6 of 40, and at 11 of 40 quiet moments it listed something that meant nothing.
 
 **Holes.** The same three recordings: no false claims on the whole logs, and 34 of 35 stretches of ten or more lines cut out of a device's log were found. Two shorter ones were not. In made-up silences it told every planted connection and every new kind of line (20 of 20 each), with 3 remarks that meant nothing.
 
