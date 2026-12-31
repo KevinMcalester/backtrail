@@ -1,19 +1,559 @@
 <!DOCTYPE html><!-- backtrail report -->
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Where it started: 10.0.1.9</title><style>
-:root{color-scheme:light}
-*{box-sizing:border-box;margin:0}
-body{font:15px/1.45 system-ui,'Segoe UI',Roboto,sans-serif;color:#1c2326;background:#fff;max-width:760px;margin:0 auto;padding:32px 24px}
-h1{font-size:26px;line-height:1.2;margin-bottom:6px}
-h2{font-size:16px;margin:22px 0 8px;padding-top:12px;border-top:1px solid #c9d1d4}
-.when,.src{color:#4c5a60;font-size:13px}
-.answer{font-size:18px;line-height:1.4;margin:14px 0 4px}
-ol,ul{padding-left:20px}
-li{margin:0 0 8px;overflow-wrap:anywhere}
-ol.trail{list-style:none;padding:0}
-ol.trail li{display:grid;grid-template-columns:150px 1fr;gap:12px;margin-bottom:10px}
-ol.trail .when{padding-top:2px;font-variant-numeric:tabular-nums}
-code{font:12.5px/1.4 ui-monospace,Consolas,monospace;color:#33434a;overflow-wrap:anywhere}
-footer{margin-top:22px;padding-top:12px;border-top:1px solid #c9d1d4;color:#4c5a60;font-size:13px}
-@media(max-width:520px){ol.trail li{grid-template-columns:1fr;gap:0}}
-@media print{@page{size:auto;margin:13mm}body{font-size:10.5pt;padding:0;max-width:none}h1{font-size:18pt}.answer{font-size:13pt}h2{margin:10pt 0 5pt;padding-top:7pt}li{margin-bottom:4pt;break-inside:avoid}ol.trail li{margin-bottom:5pt}}
-</style></head><body><h1>Where did it start?</h1><p class="when">Problem noticed on 10.0.1.12 at 2026-05-29 00:09:03 UTC</p><p class="answer">Most likely on 10.0.1.9, around 2026-05-28 23:55:24 UTC. It is the earliest device these logs lead to.</p><p>Chance that the weakest step is a coincidence: about 1 in 107.</p><h2>What happened, in order</h2><ol class="trail"><li><span class="when">2026-05-28 23:55:40</span><span>10.0.1.9 connected to 10.0.1.6 on port 8080<br><span class="src">firewall.log line 146, pc-9.log line 36. Chance that this is a coincidence: about 1 in 107</span></span></li><li><span class="when">2026-05-29 00:06:13</span><span>10.0.1.6 connected to 10.0.1.12 on port 8080<br><span class="src">firewall.log line 152. Chance that this is a coincidence: about 1 in 673</span></span></li><li><span class="when">2026-05-29 00:09:03</span><span>Problem noticed on 10.0.1.12</span></li></ol><h2>What was new on 10.0.1.9 around then</h2><ul><li>2026-05-28 23:55:24: DST 10.0.1.11 is new here; the 11 earlier lines like this said 10.0.0.10, 10.0.0.13, 10.0.1.4 (at the same time)<br><code>2026-05-28 23:55:24 kernel: ACCEPT SRC=10.0.1.9 DST=10.0.1.11 PROTO=TCP SPT=55733 DPT=8080</code> <span class="src">firewall.log line 145</span></li><li>2026-05-28 23:55:40: DST 10.0.1.6 is new here; the 12 earlier lines like this said 10.0.0.10, 10.0.0.13, 10.0.1.4, 10.0.1.11 and so on (16.0 s after)<br><code>2026-05-28 23:55:40 kernel: ACCEPT SRC=10.0.1.9 DST=10.0.1.6 PROTO=TCP SPT=22828 DPT=8080</code> <span class="src">firewall.log line 146</span></li></ul><h2>What to do next</h2><ul><li>Look at 10.0.1.9 first, at what was running and who was signed in around 2026-05-28 23:55:24 UTC.</li><li>Get the logs of 10.0.1.12 and 10.0.1.6, unless one of these files is their own: I could not tell.</li><li>Check 10.0.1.11, 10.0.1.2, 10.0.1.7, 10.0.1.3 too: reached by the same kind of connection.</li></ul><footer>Based on 10 logs. Where clocks disagreed and it could be measured, the times above are corrected. New or unusual does not mean wrong. This is a lead to check, not proof against a person or a device. Log lines can hold private details, so read this page before you pass it on. Made with backtrail.</footer></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Backtrail: 10.0.1.9</title><style>
+:root {
+    color-scheme: light;
+    --ink: #182d32;
+    --muted: #496166;
+    --line: #d2dcda;
+    --accent: #00685e;
+    --warm: #963b1c;
+    --paper: #fff;
+    --soft: #f0f5f3;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #eef2f1;
+    color: var(--ink);
+    font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
+    overflow-wrap: anywhere;
+}
+
+main {
+    max-width: 1050px;
+    margin: 32px auto;
+    padding: 40px 48px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+}
+
+h1, h2, h3, p, figure, ol, ul {
+    margin: 0;
+}
+
+h1, h2, h3, strong, b {
+    font-weight: 650;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: 15px;
+    border-bottom: 2px solid var(--ink);
+}
+
+.brand {
+    font-size: 23px;
+    font-weight: 750;
+    letter-spacing: -.8px;
+}
+
+.eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+h1 {
+    margin: 28px 0 8px;
+    font-size: clamp(25px, 4vw, 34px);
+    line-height: 1.18;
+    letter-spacing: -.8px;
+}
+
+h2 {
+    font-size: 20px;
+    line-height: 1.3;
+    letter-spacing: -.3px;
+}
+
+h3 {
+    font-size: 16px;
+    line-height: 1.35;
+}
+
+.when, .src, small, footer, figcaption p {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.when, .axis, .row, .stamp {
+    font-variant-numeric: tabular-nums;
+}
+
+.summary {
+    margin-top: 20px;
+    padding: 19px 22px;
+    background: var(--soft);
+    border-left: 4px solid var(--accent);
+}
+
+.answer {
+    max-width: 72ch;
+    font-size: 19px;
+    line-height: 1.45;
+    font-weight: 600;
+}
+
+.trust {
+    margin-top: 10px;
+}
+
+.caution {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+figure {
+    margin-top: 32px;
+    border: 1px solid var(--line);
+}
+
+figcaption {
+    padding: 20px 20px 15px;
+}
+
+figcaption p {
+    margin-top: 6px;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: minmax(145px, 24%) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+    padding: 14px 20px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+}
+
+.row > div {
+    min-width: 0;
+}
+
+.row strong {
+    display: block;
+    font-size: 15px;
+}
+
+.row small {
+    display: block;
+    margin-top: 4px;
+}
+
+.row p {
+    margin-top: 4px;
+}
+
+.row svg {
+    display: block;
+    width: 100%;
+    height: 46px;
+    color: var(--accent);
+    overflow: hidden;
+}
+
+.row.possible {
+    border-top-style: dashed;
+}
+
+.row.possible svg {
+    color: var(--muted);
+}
+
+.row.possible strong {
+    color: var(--muted);
+}
+
+.row b {
+    color: var(--accent);
+}
+
+.row.scale {
+    background: var(--soft);
+    padding-top: 10px;
+    padding-bottom: 10px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.axis {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 5px 14px;
+    font-size: 12px;
+}
+
+.axis span {
+    max-width: 100%;
+}
+
+.axis span:last-child {
+    margin-left: auto;
+    text-align: right;
+}
+
+.device-number {
+    display: inline-block;
+    margin-right: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.connection {
+    margin-top: 7px;
+    padding-left: 10px;
+    border-left: 2px solid var(--accent);
+}
+
+.possible .connection {
+    border-left: 2px dashed var(--muted);
+}
+
+.row .noticed {
+    margin-top: 7px;
+    color: var(--warm);
+    font-size: 14px;
+}
+
+.row .new {
+    margin-top: 8px;
+    color: var(--warm);
+}
+
+.row .silence {
+    margin-top: 7px;
+    padding-left: 9px;
+    border-left: 2px dotted var(--muted);
+}
+
+section {
+    margin-top: 30px;
+    padding-top: 19px;
+    border-top: 1px solid var(--line);
+}
+
+section h2 {
+    margin-bottom: 14px;
+}
+
+ol, ul {
+    padding-left: 21px;
+}
+
+li {
+    margin-bottom: 12px;
+}
+
+li:last-child {
+    margin-bottom: 0;
+}
+
+li::marker {
+    color: var(--accent);
+    font-weight: 650;
+}
+
+.trail {
+    padding-left: 28px;
+}
+
+.trail li {
+    padding: 0 0 12px 5px;
+    border-bottom: 1px solid var(--line);
+}
+
+.trail li:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.event {
+    display: grid;
+    grid-template-columns: 166px minmax(0, 1fr);
+    gap: 15px;
+}
+
+.event .when {
+    padding-top: 2px;
+}
+
+.src {
+    display: block;
+    margin-top: 3px;
+}
+
+.changes {
+    list-style: none;
+    padding: 0;
+}
+
+.changes li {
+    padding-bottom: 13px;
+    border-bottom: 1px solid var(--line);
+}
+
+.changes li:last-child {
+    border: 0;
+    padding-bottom: 0;
+}
+
+code {
+    display: block;
+    margin-top: 7px;
+    padding: 10px 12px;
+    background: var(--soft);
+    border-left: 2px solid var(--line);
+    color: var(--ink);
+    font: 13px/1.5 ui-monospace, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+footer {
+    margin-top: 32px;
+    padding-top: 17px;
+    border-top: 2px solid var(--ink);
+}
+
+footer p + p {
+    margin-top: 6px;
+}
+
+@media (max-width: 760px) {
+    main {
+        margin: 0;
+        padding: 26px 22px;
+        border: 0;
+    }
+
+    .row {
+        grid-template-columns: minmax(125px, 27%) minmax(0, 1fr);
+        gap: 14px;
+        padding: 14px;
+    }
+
+    figcaption {
+        padding: 16px 14px;
+    }
+
+    .event {
+        grid-template-columns: 1fr;
+        gap: 3px;
+    }
+}
+
+@media (max-width: 560px) {
+    body {
+        font-size: 14px;
+    }
+
+    main {
+        padding: 20px 15px;
+    }
+
+    h1 {
+        margin-top: 22px;
+    }
+
+    h2 {
+        font-size: 19px;
+    }
+
+    .summary {
+        padding: 15px;
+    }
+
+    .answer {
+        font-size: 17px;
+    }
+
+    .row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .row.scale > b {
+        display: none;
+    }
+
+    .row svg {
+        height: 42px;
+    }
+
+    .row strong {
+        font-size: 15px;
+    }
+
+    .axis {
+        font-size: 11px;
+    }
+
+    figure, section {
+        margin-top: 24px;
+    }
+
+    code {
+        font-size: 12px;
+    }
+}
+
+@media print {
+    @page {
+        size: auto;
+        margin: 12mm;
+    }
+
+    :root {
+        --ink: #000;
+        --muted: #333;
+        --accent: #000;
+        --warm: #000;
+        --line: #aaa;
+        --paper: #fff;
+        --soft: #fff;
+    }
+
+    body {
+        background: #fff;
+        font-size: 10pt;
+    }
+
+    main {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    header {
+        padding-bottom: 6pt;
+    }
+
+    .brand {
+        font-size: 15pt;
+    }
+
+    h1 {
+        margin: 12pt 0 4pt;
+        font-size: 19pt;
+    }
+
+    h2 {
+        font-size: 13pt;
+    }
+
+    .summary {
+        margin-top: 8pt;
+        padding: 8pt 10pt;
+        border: 1px solid #777;
+        border-left: 3px solid #000;
+    }
+
+    .answer {
+        font-size: 12pt;
+    }
+
+    .trust, .caution {
+        margin-top: 4pt;
+    }
+
+    figure, section, footer {
+        margin-top: 13pt;
+    }
+
+    figcaption {
+        padding: 8pt;
+    }
+
+    figcaption p {
+        margin-top: 3pt;
+    }
+
+    .row {
+        grid-template-columns: 25% minmax(0, 1fr);
+        gap: 10pt;
+        padding: 6pt 8pt;
+        font-size: 9pt;
+        break-inside: avoid;
+    }
+
+    .row.scale {
+        padding: 5pt 8pt;
+    }
+
+    .row.scale > b {
+        display: block;
+    }
+
+    .row svg {
+        height: 28pt;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+
+    .row strong, .row .noticed {
+        font-size: 10pt;
+    }
+
+    .row p, .row small {
+        margin-top: 2pt;
+    }
+
+    .when, .src, small, footer, figcaption p, .axis {
+        font-size: 8.5pt;
+    }
+
+    section {
+        padding-top: 8pt;
+    }
+
+    section h2 {
+        margin-bottom: 6pt;
+    }
+
+    h1, h2, h3, figcaption, .scale {
+        break-after: avoid;
+    }
+
+    li, .summary, header {
+        break-inside: avoid;
+    }
+
+    li {
+        margin-bottom: 5pt;
+    }
+
+    .event {
+        grid-template-columns: 120pt minmax(0, 1fr);
+        gap: 8pt;
+    }
+
+    .trail li, .changes li {
+        padding-bottom: 5pt;
+    }
+
+    code {
+        padding: 4pt 6pt;
+        font-size: 8pt;
+        border: 1px solid #aaa;
+    }
+
+    footer {
+        padding-top: 7pt;
+    }
+}
+</style></head><body><main><header><span class="brand">backtrail</span><span class="eyebrow">Network report</span></header><h1>Where might it have started?</h1><p class="when">Problem noticed on <bdi>10.0.1.12</bdi> at 2026-05-29 00:09:03 UTC</p><div class="summary"><p class="answer">Most likely on 10.0.1.9, around 2026-05-28 23:55:24 UTC. It is the earliest device these logs lead to.</p><p class="trust">Chance that the weakest step is a coincidence: about 1 in 107.</p><p class="caution">This is a lead to check, not proof.</p></div><figure aria-labelledby="route" aria-describedby="route-description"><figcaption><h2 id="route">The trail in UTC</h2><p id="route-description">The trail leads back to <bdi>10.0.1.9</bdi>. The problem was noticed on <bdi>10.0.1.12</bdi>. Read down for the route and across for time.</p><p>Every row uses the same time scale. A thick line shows the wait on a device. An arrow points to the next device. A square marks when the problem was noticed.</p><p>Bars show how much each device’s own log wrote. Diamonds mark something new.</p></figcaption><div class="row scale"><b>Device and clock</b><div class="axis"><span>2026-05-28 23:54:51</span><span>2026-05-29 00:09:35</span></div></div><div class="row trail-row"><div><strong><span class="device-number">01</span><bdi>10.0.1.9</bdi></strong><small>clock fits</small><small>Earliest device found</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q0" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M27.40 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M39.00 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M73.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M271.00 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M288.40 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M323.20 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M421.80 44v-11.00h4.60v11.00z" fill="#768486"/><path d="M31.48 23H31.48" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="31.48" cy="23" r="5" fill="currentColor"/><path d="M31.48 1l7 7 -7 7 -7 -7z" fill="#963b1c" stroke="white" stroke-width="1"/><path d="M41.97 1l7 7 -7 7 -7 -7z" fill="#963b1c" stroke="white" stroke-width="1"/></svg><p>Earliest time found · <span class="stamp">2026-05-28 23:55:24</span></p><div class="connection"><p><b>To 02 · <bdi>10.0.1.6</bdi></b></p><p>2026-05-28 23:55:40 UTC: 10.0.1.9 connected to 10.0.1.6 port 8080</p></div><p class="new">◆ New · 2026-05-28 23:55:24 · DST 10.0.1.11 is new here; the 11 earlier lines like this said 10.0.0.10, 10.0.0.13, 10.0.1.4 (at the same time)</p><p class="new">◆ New · 2026-05-28 23:55:40 · DST 10.0.1.6 is new here; the 12 earlier lines like this said 10.0.0.10, 10.0.0.13, 10.0.1.4, 10.0.1.11 and so on (16.0 s after)</p></div></div><div class="row trail-row"><div><strong><span class="device-number">02</span><bdi>10.0.1.6</bdi></strong><small>own log not known</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q1" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M41.97 23H457.05" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="41.97" cy="23" r="5" fill="currentColor"/><path d="M457.05 17v12m-7 -5l7 7 7 -7" stroke="currentColor" stroke-width="3" fill="none"/></svg><p>Reached <span class="stamp">2026-05-28 23:55:40</span> · <b>10 min 33 s before it went on</b></p><div class="connection"><p><b>To 03 · <bdi>10.0.1.12</bdi></b></p><p>2026-05-29 00:06:13 UTC: 10.0.1.6 connected to 10.0.1.12 port 8080</p></div></div></div><div class="row trail-row"><div><strong><span class="device-number">03</span><bdi>10.0.1.12</bdi></strong><small>own log not known</small></div><div><svg aria-hidden="true" focusable="false" viewBox="0 0 600 44" preserveAspectRatio="none"><defs><pattern id="q2" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 7L7 0" stroke="#657078" stroke-width="1.2"/></pattern></defs><path d="M10 23H590 M10 0V44 M155 0V44 M300 0V44 M445 0V44 M590 0V44" fill="none" stroke="#bcc6c5" stroke-width="1"/><path d="M457.05 23H568.52" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="457.05" cy="23" r="5" fill="currentColor"/><rect x="561.52" y="16" width="14" height="14" fill="#963b1c" stroke="#182d32" stroke-width="1"/></svg><p>Reached <span class="stamp">2026-05-29 00:06:13</span> · <b>2 min 50 s before the problem</b></p><strong class="noticed">■ Problem noticed · 2026-05-29 00:09:03 UTC</strong></div></div></figure><section><h2>What happened, in order</h2><ol class="trail"><li><div class="event"><span class="when">2026-05-28 23:55:40 UTC</span><div>10.0.1.9 connected to 10.0.1.6 on port 8080<span class="src">firewall.log line 146, pc-9.log line 36. Chance that this is a coincidence: about 1 in 107</span></div></div></li><li><div class="event"><span class="when">2026-05-29 00:06:13 UTC</span><div>10.0.1.6 connected to 10.0.1.12 on port 8080<span class="src">firewall.log line 152. Chance that this is a coincidence: about 1 in 673</span></div></div></li><li><div class="event"><span class="when">2026-05-29 00:09:03 UTC</span><div><strong>Problem noticed on <bdi>10.0.1.12</bdi></strong></div></div></li></ol></section><section><h2>What was new on <bdi>10.0.1.9</bdi> around then</h2><ul class="changes"><li><span class="when">2026-05-28 23:55:24 UTC</span><h3>DST 10.0.1.11 is new here; the 11 earlier lines like this said 10.0.0.10, 10.0.0.13, 10.0.1.4 (at the same time)</h3><code>2026-05-28 23:55:24 kernel: ACCEPT SRC=10.0.1.9 DST=10.0.1.11 PROTO=TCP SPT=55733 DPT=8080</code><span class="src">firewall.log line 145</span></li><li><span class="when">2026-05-28 23:55:40 UTC</span><h3>DST 10.0.1.6 is new here; the 12 earlier lines like this said 10.0.0.10, 10.0.0.13, 10.0.1.4, 10.0.1.11 and so on (16.0 s after)</h3><code>2026-05-28 23:55:40 kernel: ACCEPT SRC=10.0.1.9 DST=10.0.1.6 PROTO=TCP SPT=22828 DPT=8080</code><span class="src">firewall.log line 146</span></li></ul></section><section><h2>What to do next</h2><ul><li>Look at 10.0.1.9 first, at what was running and who was signed in around 2026-05-28 23:55:24 UTC.</li><li>Get the logs of 10.0.1.12 and 10.0.1.6, unless one of these files is their own: I could not tell.</li><li>Check 10.0.1.11, 10.0.1.2, 10.0.1.7, 10.0.1.3 too: reached by the same kind of connection.</li></ul></section><footer><p><strong>Based on 10 logs</strong></p><p>Where clocks disagreed and it could be measured, the times above are corrected.</p><p>New or unusual does not mean wrong. This is a lead to check, not proof against a person or a device.</p><p>Log lines can hold private details, so read this page before you pass it on.</p><p>Made with backtrail.</p></footer></main></body></html>
