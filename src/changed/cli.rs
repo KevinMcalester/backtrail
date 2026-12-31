@@ -3,7 +3,6 @@ use super::news::{Firsts, New, Piece, What};
 use super::settings::Difference;
 use super::{news, settings};
 use std::fmt::Write as _;
-use std::io::Write as _;
 use crate::clocks::read::{Event, Options, find_iso};
 use crate::clocks::{amount, parallel, when};
 use crate::trail::{Opened, lines, open};
@@ -83,6 +82,7 @@ struct Item<'a> {
 
 /// One change for the report: when, what, and where to find it.
 pub struct Change {
+    pub t: f64,
     pub when: String,
     pub what: String,
     pub line: String,
@@ -154,8 +154,7 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
         let found = lines::json(&t).unwrap_or_default();
         let get = |k: &str| found.iter().find(|x| x.0 == k).map(|x| x.1.clone()).unwrap_or_else(|| stop(&format!("{p} was not written by backtrail trace --json")));
         let who = get("start");
-        // "till (10.0.0.5)" is a name with its address
-        let ip = who.rsplit_once('(').and_then(|x| x.1.strip_suffix(')')).map_or(who.clone(), String::from);
+        let ip = crate::trail::cli::address(&who);
         (device, at) = (device.or(Some(ip)), at.or(Some(get("start_utc") + "Z")));
     }
     let (Some(device), Some(at)) = (device, at) else { stop("say which device and when: --device ADDRESS with --when TIME, or --trace FILE.json") };
@@ -184,6 +183,9 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
     });
     let (rows, firsts): (Vec<Vec<u32>>, Vec<Firsts>) = read.into_iter().unzip();
     let total: usize = rows.iter().map(Vec::len).sum();
+    if total == 0 && !brief {
+        stop(&format!("no line in these logs is about {device}"));
+    }
     let own: Vec<&str> = numbers.iter().filter(|&&n| me.is_some() && found.own[n] == me).map(|&n| logs[n].name.as_str()).collect();
     let _ = writeln!(out, "\n{total} lines are about {device}{}", if own.is_empty() { "; none of these logs is its own, so changes inside it may not show".into() } else { format!("; its own log is {}", own.join(", ")) });
 
@@ -215,7 +217,7 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
             let _ = writeln!(out, "\n{title}");
             list.iter().take(SHOWN).for_each(|i| describe(i, at, &mut out));
             if list.len() > SHOWN {
-                let _ = writeln!(out, "  and {} more, all in the --json file", list.len() - SHOWN);
+                let _ = writeln!(out, "  and {} more; backtrail changed --json writes them all to a file", list.len() - SHOWN);
             }
         }
     }
@@ -260,9 +262,9 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
         std::fs::write(p, doc).unwrap_or_else(|e| stop(&format!("cannot write {p}: {e}")));
         let _ = writeln!(out, "\nWrote {p}.");
     }
-    let _ = std::io::stdout().write_all(out.as_bytes());
+    crate::output::print(&out);
     items.iter().filter(|i| i.new.chance <= news::LIKELY).map(|i| {
         let (side, what) = words(i, at);
-        Change { when: when(i.new.t), what: format!("{what} ({side})"), line: show(i.event), place: format!("{} line {}", i.log, i.event.line) }
+        Change { t: i.new.t, when: when(i.new.t), what: format!("{what} ({side})"), line: show(i.event), place: format!("{} line {}", i.log, i.event.line) }
     }).collect()
 }

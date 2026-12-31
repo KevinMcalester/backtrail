@@ -21,6 +21,14 @@ li{margin:0 0 8px;overflow-wrap:anywhere}
 ol.trail{list-style:none;padding:0}
 ol.trail li{display:grid;grid-template-columns:150px 1fr;gap:12px;margin-bottom:10px}
 ol.trail .when{padding-top:2px;font-variant-numeric:tabular-nums}
+figure{margin:18px 0 0}
+figure>svg{display:block;width:100%;height:auto;font:11.5px system-ui,'Segoe UI',Roboto,sans-serif;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+figcaption{margin-top:8px;color:#4c5a60;font-size:13px}
+svg text{fill:#1c2326}svg .small{fill:#4c5a60;font-size:11px;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:#fff;stroke-width:3px}svg .name{font-size:12.5px;font-weight:600}
+.mid{text-anchor:middle}.end{text-anchor:end}.grid{stroke:#e3e8ea;fill:none}.busy{fill:#c3ccd0}
+.way{stroke:#257de0;stroke-width:2.5;fill:none}.maybe{stroke-dasharray:4 4}.dot,.head{fill:#257de0}.dot.maybe{fill:#fff;stroke:#257de0;stroke-width:2;stroke-dasharray:none}
+.noticed{fill:#dc3c3d}.err{stroke:#1c2326;fill:none}.new{fill:#f47230;stroke:#fff}.quiet{fill:url(#q)}.hatch{stroke:#8a979d;stroke-width:1.5}
+.key{display:inline-block;width:11px;height:11px;vertical-align:-1px}
 code{font:12.5px/1.4 ui-monospace,Consolas,monospace;color:#33434a;overflow-wrap:anywhere}
 footer{margin-top:22px;padding-top:12px;border-top:1px solid #c9d1d4;color:#4c5a60;font-size:13px}
 @media(max-width:520px){ol.trail li{grid-template-columns:1fr;gap:0}}
@@ -28,7 +36,7 @@ footer{margin-top:22px;padding-top:12px;border-top:1px solid #c9d1d4;color:#4c5a
 ";
 
 /// Log lines can hold anything, so nothing from them may act as part of the page.
-fn safe(s: &str) -> String {
+pub fn safe(s: &str) -> String {
     let mut o = String::new();
     for c in s.chars() {
         match c {
@@ -61,13 +69,14 @@ pub fn page(s: &Story, changes: &[Change], holes: &[String]) -> String {
         safe(&s.device));
     let _ = write!(o, "<h1>Where did it start?</h1><p class=\"when\">Problem noticed on {} at {} UTC</p><p class=\"answer\">{}</p><p>{}</p>",
         safe(&s.problem), safe(&s.noticed), safe(&s.answer), safe(&s.trust));
+    o += &s.picture.draw(&changes.iter().take(CHANGES).map(|c| (c.t, c.what.as_str())).collect::<Vec<_>>());
     if !s.steps.is_empty() {
         o += "<h2>What happened, in order</h2><ol class=\"trail\">";
         if s.steps.len() > STEPS {
             let _ = write!(o, "<li><span></span><span>The first {} steps are in the full output.</span></li>", s.steps.len() - STEPS);
         }
-        for x in &s.steps[s.steps.len().saturating_sub(STEPS)..] {
-            let _ = write!(o, "<li><span class=\"when\">{}</span><span>{}<br><span class=\"src\">{}</span></span></li>", safe(&x.when), safe(&x.what), safe(&x.place));
+        for (n, x) in s.steps.iter().enumerate().skip(s.steps.len().saturating_sub(STEPS)) {
+            let _ = write!(o, "<li><span class=\"when\">{}</span><span>{}. {}<br><span class=\"src\">{}</span></span></li>", safe(&x.when), n + 1, safe(&x.what), safe(&x.place));
         }
         let _ = write!(o, "<li><span class=\"when\">{}</span><span>Problem noticed on {}</span></li></ol>", safe(&s.noticed), safe(&s.problem));
     }

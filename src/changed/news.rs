@@ -137,6 +137,8 @@ struct Stream {
     end: f64,
 }
 
+const LOOK: usize = 300; // kinds of line to compare a line with, the latest first
+
 struct Raw {
     line: usize,
     t: f64,
@@ -176,7 +178,7 @@ pub fn learn(lines: &[(f64, Option<String>, Vec<Piece>)]) -> Firsts {
         }).unwrap_or_default();
         let drawer = drawers.entry((pieces.len(), head)).or_default();
         let mut best: Option<(f64, usize)> = None;
-        for &k in drawer.iter() {
+        for &k in drawer.iter().rev().take(LOOK) {
             if let Some(l) = s.kinds[k].like(pieces) {
                 if best.is_none_or(|b| l > b.0) {
                     best = Some((l, k));

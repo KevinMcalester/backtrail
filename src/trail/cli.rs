@@ -1,6 +1,5 @@
 //! backtrail trace
 use std::fmt::Write as _;
-use std::io::Write as _;
 use crate::clocks::read::{Options, find_iso};
 use crate::clocks::{amount, when};
 use crate::trail::trace::{Candidate, End, Moment, Step, Tracer};
@@ -29,6 +28,11 @@ fn stop(why: &str) -> ! {
     std::process::exit(2);
 }
 
+/// "till (10.0.0.5)" and "unknown holder of 10.0.0.5" are names with their address.
+pub fn address(name: &str) -> String {
+    name.rsplit_once('(').and_then(|x| x.1.strip_suffix(')')).or_else(|| name.strip_prefix("unknown holder of ")).unwrap_or(name).into()
+}
+
 fn chance(p: f64) -> String {
     if p < 0.001 {
         "less than 1 in 1000".into()
@@ -43,11 +47,12 @@ fn tell(tr: &Tracer, c: &Candidate, device: u32, out: &mut String) {
     let x = &tr.links[c.link as usize];
     let (d, o) = (tr.names.name(device), tr.names.name(c.other));
     let port = x.dport.map_or(String::new(), |p| format!(" on port {p}"));
+    let same = tr.same(c.link);
     let what = if c.pulled { format!("{d} opened a connection to {o}{port}") } else { format!("{o} connected to {d}{port}") };
     let _ = writeln!(out, "     {}  {what}", when(x.t));
     let _ = writeln!(out, "       {} before{}; {} in these logs; coincidence: {}", amount(c.before),
         if c.sure { "" } else { " (too close for the clocks to be sure of the order)" },
-        if c.usual == 1 { "the only time".into() } else { format!("{} separate times", c.usual) }, chance(c.chance));
+        if c.usual == 1 { if same > 1 { format!("the only time, a burst of {same},") } else { "the only time".into() } } else { format!("{} separate times", c.usual) }, chance(c.chance));
     if let Some(w) = &c.shared {
         let _ = writeln!(out, "       both lines mention \"{w}\"");
     }
@@ -131,8 +136,8 @@ fn document(tr: &Tracer, steps: &[Step], end: End, own: &[Option<u32>]) -> Strin
     let list = |v: Vec<String>| format!("[{}]", v.join(", "));
     let cand = |c: &Candidate| {
         let x = &tr.links[c.link as usize];
-        format!("{{\"from\": {}, \"asked_for_by_device\": {}, \"port\": {}, \"utc\": \"{}\", \"seconds_before\": {:.3}, \"order_certain\": {}, \"times_seen\": {}, \"coincidence\": {:e}, \"shared_word\": {}, \"lines\": {{{}}}}}",
-            name(c.other), c.pulled, x.dport.map_or("null".into(), |p| p.to_string()), when(x.t), c.before, c.sure, c.usual, c.chance,
+        format!("{{\"from\": {}, \"asked_for_by_device\": {}, \"port\": {}, \"utc\": \"{}\", \"seconds_before\": {:.3}, \"order_certain\": {}, \"times_seen\": {}, \"connections\": {}, \"coincidence\": {:e}, \"shared_word\": {}, \"lines\": {{{}}}}}",
+            name(c.other), c.pulled, x.dport.map_or("null".into(), |p| p.to_string()), when(x.t), c.before, c.sure, c.usual, tr.same(c.link), c.chance,
             c.shared.as_ref().map_or("null".into(), |w| text(w)),
             x.seen.iter().map(|&s| format!("{}: {}", text(&tr.logs[s.0].name), tr.event(s).line)).collect::<Vec<_>>().join(", "))
     };
@@ -162,6 +167,7 @@ pub struct Story {
     pub next: Vec<String>,
     pub files: String,
     pub holes: Vec<String>,
+    pub picture: crate::picture::Picture,
 }
 
 fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<u32>]) -> Story {
@@ -178,9 +184,12 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
             place: format!("{}. Chance that this is a coincidence: {}", x.seen.iter().map(|&s| format!("{} line {}", tr.logs[s.0].name, tr.event(s).line)).collect::<Vec<_>>().join(", "), chance(c.chance)),
         }
     }).collect();
+    let weak = last_candidates(steps).first().copied().filter(|c| end == End::Nothing && c.chance <= WEAK);
     let answer = match end {
         End::Tie => format!("The trail leads back to {d}. More than one thing could have reached it, and these logs can't tell which."),
         End::Long => format!("The trail goes back {} devices, to {d}, and may go further.", steps.len()),
+        End::Unseen if steps.len() == 1 => format!("The problem was on {d}. These logs never show anything reaching it, so it may have started there or earlier."),
+        End::Nothing if weak.is_some() => format!("The trail gets too weak to be sure at {d}. It may have started there, or have come from {}.", name(weak.expect("checked").other)),
         _ if steps.len() == 1 => format!("Probably on {d} itself. These logs show nothing unusual reaching it shortly before."),
         End::Unseen => format!("The trail leads back to {d}. These logs never show anything reaching it, so it may have started there or earlier."),
         End::Nothing => format!("Most likely on {d}, around {} UTC. It is the earliest device these logs lead to.", when(last.t)),
@@ -189,6 +198,9 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
     let trust = weakest.map_or(String::new(), |c| format!("Chance that the weakest step is a coincidence: {}{}.", chance(c.chance),
         if chosen.iter().all(|x| x.1.sure) { "" } else { ", and for at least one step the clocks are too close to be sure of the order" }));
     let mut next = vec![format!("Look at {d} first, at what was running and who was signed in around {} UTC.", when(last.t))];
+    if let Some(c) = weak {
+        next.push(format!("Check {} too. The connection between them is a weak lead: in tests on made-up logs about half of those were right.", name(c.other)));
+    }
     if end == End::Tie {
         let mut others: Vec<String> = last_candidates(steps).iter().map(|c| name(c.other)).collect();
         others.dedup();
@@ -205,13 +217,13 @@ fn story(tr: &Tracer, steps: &[Step], end: End, files: &[String], own: &[Option<
         next.push(format!("Check {list}{} too: reached by the same kind of connection.", if more.len() > 6 { format!(" and {} more", more.len() - 6) } else { String::new() }));
     }
     let logs = if files.len() > 5 { format!("{} logs", files.len()) } else { files.join(", ") };
-    Story { device: d, when: when(last.t), problem: name(first.device), noticed: when(first.t), answer, trust, steps: passed, next, files: logs, holes: Vec::new() }
+    Story { device: d, when: when(last.t), problem: name(first.device), noticed: when(first.t), answer, trust, steps: passed, next, files: logs, holes: Vec::new(), picture: Default::default() }
 }
 
 /// The candidates that are about as likely as the best one.
 fn last_candidates(steps: &[Step]) -> Vec<&Candidate> {
     let all = &steps[steps.len() - 1].candidates;
-    all.iter().filter(|c| c.chance < 5.0 * all[0].chance).collect()
+    all.iter().filter(|c| c.chance <= 5.0 * all[0].chance).collect()
 }
 
 /// Prints the trail back, and returns it in words.
@@ -256,10 +268,11 @@ pub fn run(args: Vec<String>) -> Option<Story> {
     let files = opened.names.clone();
     // the trail can be hours long, so what is missing is looked up once it is known
     let holes = for_report.then(|| crate::missing::times(&opened));
+    let quiet: Vec<(usize, f64, f64)> = if for_report { crate::missing::silences(&opened).iter().map(|s| (s.log, s.from, s.to)).collect() } else { Vec::new() };
     let Opened { text: mut out, logs, named, placed, found, .. } = opened;
     let own_ids = found.own.clone();
     let mut tr = Tracer::new(found, &logs, &placed);
-    let print = |out: &str| drop(std::io::stdout().write_all(out.as_bytes()));
+    let print = crate::output::print;
     let (ip, t, err, lines) = if let Some(place) = place {
         let Some((t, err)) = placed[place.0][place.1 as usize] else { stop("the clock at that line could not be checked; use --device and --when instead") };
         let e = tr.event(place);
@@ -272,6 +285,10 @@ pub fn run(args: Vec<String>) -> Option<Story> {
         let t = find_iso(w.as_bytes(), opt.tz_seconds).filter(|f| f.0 == 0 && f.1 == w.len()).and_then(|f| f.2);
         (device.expect("checked above"), t.unwrap_or_else(|| stop("--when needs a time such as 2026-06-01T09:30:00")), 0.0, Vec::new())
     };
+    let (first, last) = tr.links.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |x, l| (x.0.min(l.t), x.1.max(l.t)));
+    if t < first - 600.0 || t > last + 600.0 {
+        let _ = writeln!(out, "\nCareful: the connections in these logs run from {} to {}, and that moment is outside. They can say little about it.", when(first), when(last));
+    }
     let who = tr.names.find(&ip).map(|n| tr.names.who(n, t)).filter(|&d| tr.known(d));
     let Some(who) = who else {
         let _ = writeln!(out, "\nNo log here shows any connection of {ip}, so there is nothing to follow.");
@@ -287,6 +304,9 @@ pub fn run(args: Vec<String>) -> Option<Story> {
     }
     print(&out);
     let mut told = story(&tr, &steps, end, &files, &own_ids);
+    if for_report {
+        told.picture = crate::picture::of(&tr, &steps, end, &own_ids, &quiet);
+    }
     let (from, to) = (steps.last()?.moment.t - 3600.0, steps[0].moment.t + 60.0);
     told.holes = holes.into_iter().flatten().filter(|h| h.1 > from && h.0 < to).map(|h| h.2).collect();
     Some(told)

@@ -48,11 +48,11 @@ fn entries(text: &str) -> Vec<(String, String)> {
 }
 
 fn lines(file: &str, before: &str, after: &str, out: &mut Vec<Difference>) {
-    let mut keys: Vec<String> = Vec::new();
+    let (mut keys, mut known) = (Vec::<String>::new(), std::collections::HashSet::new());
     let mut sets: [BTreeMap<String, Vec<String>>; 2] = Default::default();
     for (set, text) in sets.iter_mut().zip([before, after]) {
         for (k, v) in entries(text) {
-            if !keys.contains(&k) {
+            if known.insert(k.clone()) {
                 keys.push(k.clone());
             }
             set.entry(k).or_default().push(v);
@@ -84,32 +84,76 @@ pub fn hide(name: &str, value: &str) -> String {
     if ["pass", "secret", "token", "key", "pwd", "credential", "psk"].iter().any(|w| n.contains(w)) && !value.is_empty() { "(hidden)".into() } else { value.into() }
 }
 
-/// A line of text without the passwords in it, as far as they can be recognised.
+/// Where the value ends that starts at `from`: at its closing quote, or at the first sign that cannot belong to it.
+fn value_end(c: &[char], from: usize) -> usize {
+    match c.get(from) {
+        Some(&q) if q == '"' || q == '\'' => {
+            let mut i = from + 1;
+            while i < c.len() && c[i] != q {
+                i += if c[i] == '\\' { 2 } else { 1 };
+            }
+            (i + 1).min(c.len())
+        }
+        _ => (from..c.len()).find(|&i| c[i].is_whitespace() || matches!(c[i], '&' | ',' | ';' | '}' | ')' | '"' | '\'' | '|' | '¦')).unwrap_or(c.len()),
+    }
+}
+
+/// A line of text without the passwords in it, as far as they can be recognised, and without codes for the terminal.
 pub fn clean(text: &str) -> String {
-    let secret = |k: &str| hide(k, "x") != "x";
-    let mut next = false;
-    let words: Vec<String> = text.split_whitespace().map(|w| {
-        let cut = w.find(['=', ':']).filter(|&i| i > 0 && i + 1 < w.len());
-        if std::mem::take(&mut next) {
-            return "(hidden)".into();
+    let words: Vec<String> = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).map(String::from).collect();
+    let c: Vec<char> = words.join(" ").chars().collect();
+    let secret = |k: &str| hide(k, "x") != "x" || ["authorization", "cookie", "bearer"].iter().any(|w| k.to_ascii_lowercase().contains(w));
+    let named = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/');
+    let sql = words.iter().any(|w| w.contains("mysql") || w.contains("mariadb") || w.contains("sshpass"));
+    let (mut out, mut i) = (String::new(), 0);
+    while i < c.len() {
+        // a name starts here: is it a secret, and where does its value start?
+        if !named(c[i]) || (i > 0 && named(c[i - 1])) {
+            out.push(c[i]);
+            i += 1;
+            continue;
         }
-        if let Some((name, at)) = w.split_once("://").and_then(|(name, x)| Some((name, x.split_once('@')?))) {
-            if at.0.contains(':') && !at.0.contains('/') {
-                return format!("{name}://(hidden)@{}", at.1);
+        let end = (i..c.len()).find(|&k| !named(c[k])).unwrap_or(c.len());
+        let name: String = c[i..end].iter().collect();
+        if name.contains("://") || c[end..].starts_with(&[':', '/', '/']) {
+            // user:password@ in an address
+            let stop = (end + 3..c.len()).find(|&k| c[k] == '/' || c[k].is_whitespace()).unwrap_or(c.len());
+            if let Some(at) = (end + 3..stop).rev().find(|&k| c[k] == '@').filter(|&at| c[end + 3..at].contains(&':')) {
+                out += &format!("{name}://(hidden)");
+                i = at;
+                continue;
             }
         }
-        if let Some(i) = cut {
-            let k = w[..i].trim_matches(['"', '\'', '{', ',']);
-            if secret(k) || k.eq_ignore_ascii_case("/p") {
-                return format!("{}(hidden)", &w[..=i]);
+        out += &name;
+        i = end;
+        let quote = usize::from(matches!(c.get(end), Some('"' | '\'')));
+        let sign = matches!(c.get(end + quote), Some('=' | ':'));
+        let flag = name.starts_with('-') || name.eq_ignore_ascii_case("bearer");
+        if sql && name.starts_with("-p") && name.len() > 2 && !name.starts_with("-pa") {
+            out.truncate(out.len() - name.len() + 2);
+            out += "(hidden)";
+            i = value_end(&c, end);
+        } else if (secret(&name) && (sign || (flag && c.get(end) == Some(&' ')))) || (name.eq_ignore_ascii_case("/p") && sign) {
+            let mut from = if sign { end + quote + 1 } else { end };
+            while c.get(from) == Some(&' ') {
+                from += 1;
             }
-            return w.into();
+            if from >= c.len() {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            let mut to = value_end(&c, from);
+            if lower.contains("cookie") {
+                to = (from + 1..c.len()).find(|&k| matches!(c[k], '"' | '\'')).unwrap_or(c.len()).max(to);
+            } else if lower.contains("authorization") && c.get(to) == Some(&' ') {
+                to = value_end(&c, to + 1); // "Basic abc" is two words
+            }
+            out.extend(&c[end..from]);
+            out += if matches!(c[from], '"' | '\'') { "\"(hidden)\"" } else { "(hidden)" };
+            i = to;
         }
-        // "--password hunter2" and "Password: hunter2", but not "Accepted password for"
-        next = secret(w) && (w.starts_with(['-', '/']) || w.ends_with([':', '=']));
-        w.into()
-    }).collect();
-    words.join(" ")
+    }
+    out
 }
 
 pub fn compare(before: &str, after: &str) -> std::io::Result<Vec<Difference>> {
@@ -150,6 +194,20 @@ pub fn compare(before: &str, after: &str) -> std::io::Result<Vec<Difference>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passwords() {
+        for (line, shown) in [
+            ("a password=X b", "a password=(hidden) b"), (r#"app: {"user":"ana","password":"X y","n":1}"#, r#"app: {"user":"ana","password":"(hidden)","n":1}"#),
+            ("GET /login?user=ana&password=X&n=1 HTTP", "GET /login?user=ana&password=(hidden)&n=1 HTTP"), ("Authorization: Bearer X", "Authorization: (hidden)"),
+            ("tool --password X -v", "tool --password (hidden) -v"), ("Password: X", "Password: (hidden)"), ("mysql -u ana -pX db", "mysql -u ana -p(hidden) db"),
+            ("ftp://ana:X@host/a", "ftp://(hidden)@host/a"), ("Cookie: id=X; b=X", "Cookie: (hidden)"), ("net use /p:X", "net use /p:(hidden)"),
+            ("Accepted password for ana from 10.0.0.5 port 22", "Accepted password for ana from 10.0.0.5 port 22"), ("ssh -p22 host", "ssh -p22 host"),
+            ("http://host:80/a time=12:30:00", "http://host:80/a time=12:30:00"), ("a\u{1b}[2Jb", "a [2Jb"),
+        ] {
+            assert_eq!(clean(line), shown);
+        }
+    }
 
     #[test]
     fn settings() {

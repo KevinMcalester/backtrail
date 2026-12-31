@@ -426,6 +426,11 @@ impl<'a> Tracer<'a> {
         out
     }
 
+    /// How many connections in these logs are of this kind, bursts counted in full.
+    pub fn same(&self, link: u32) -> usize {
+        let (ends, port) = (self.ends[link as usize], self.links[link as usize].dport);
+        self.ends.iter().zip(&self.links).filter(|x| *x.0 == ends && x.1.dport == port).count()
+    }
     pub fn sender(&self, link: u32) -> u32 {
         self.ends[link as usize].0
     }

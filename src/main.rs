@@ -5,6 +5,8 @@
 mod changed;
 mod clocks;
 mod missing;
+mod output;
+mod picture;
 mod report;
 mod trail;
 
@@ -70,13 +72,12 @@ fn case(args: Vec<String>) {
         first.push("--holes".into());
     }
     let Some(story) = trail::cli::run(first) else { return };
-    // "till (10.0.0.5)" is a name with its address
-    let ip = story.device.rsplit_once('(').and_then(|x| x.1.strip_suffix(')')).map_or(story.device.clone(), String::from);
+    let ip = trail::cli::address(&story.device);
     second.extend(["--device".into(), ip, "--when".into(), story.when.clone() + "Z"]);
     let changes = changed::cli::run(second, true);
     if let Some(p) = page {
         std::fs::write(&p, report::page(&story, &changes, &story.holes)).unwrap_or_else(|e| stop(&format!("cannot write {p}: {e}")));
-        println!("\nWrote {p}, one page to hand to someone. Read it before you pass it on.");
+        output::print(&format!("\nWrote {p}, one page to hand to someone. Read it before you pass it on.\n"));
     }
 }
 
@@ -100,7 +101,7 @@ fn expand(arg: String) -> Vec<String> {
         .filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| fits(&n.chars().collect::<Vec<_>>(), &pattern)).map(|n| format!("{folder}{n}")).collect();
     found.sort();
-    if found.is_empty() { vec![arg] } else { found }
+    if found.is_empty() { stop(&format!("no file matches {arg}")) } else { found }
 }
 
 #[cfg(test)]
@@ -115,8 +116,13 @@ mod tests {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).flat_map(expand).collect();
+    if let Some(p) = output::taken(&args) {
+        stop(&format!("{p} exists and was not written by me, so I leave it alone; choose another name"));
+    }
+    let command = args.first().is_some_and(|a| ["clocks", "trace", "missing", "changed"].contains(&a.as_str()));
     match args.first().map(String::as_str) {
-        None | Some("--help" | "-h" | "help") => println!("{HELP}"),
+        None | Some("--help" | "-h" | "help") => output::print(&format!("{HELP}\n")),
+        _ if !command && args.iter().any(|a| a == "--help" || a == "-h") => output::print(&format!("{HELP}\n")),
         Some("--version") => println!("backtrail {}\nCopyright (C) 2026 KevinMcalester. Licence: AGPL-3.0-or-later. No warranty.", env!("CARGO_PKG_VERSION")),
         Some("clocks") => clocks::cli::run(args.split_off(1)),
         Some("trace") => drop(trail::cli::run(args.split_off(1))),

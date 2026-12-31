@@ -156,5 +156,5 @@ pub fn run(args: Vec<String>) {
         std::fs::write(&p, document(&o)).unwrap_or_else(|e| stop(&format!("cannot write {p}: {e}")));
         let _ = writeln!(out, "\nWrote {p}.");
     }
-    print!("{out}");
+    crate::output::print(&out);
 }

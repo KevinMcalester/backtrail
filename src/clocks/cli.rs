@@ -310,7 +310,7 @@ pub fn run(args: Vec<String>) {
         std::fs::write(&p, findings(&c, trusted.is_some())).unwrap_or_else(|e| stop(&format!("cannot write {p}: {e}")));
         let _ = writeln!(out, "\nWrote {p}.");
     }
-    let _ = std::io::stdout().write_all(out.as_bytes());
+    crate::output::print(&out);
     // everything is written: leave at once instead of tidying up millions of small pieces
     std::process::exit(0);
 }
