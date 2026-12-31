@@ -273,6 +273,9 @@ pub fn around(all: &[Firsts], at: f64, window: f64) -> Vec<Vec<New>> {
                     let slot = &k.slots[i];
                     let mut old: Vec<(&String, usize)> = slot.first.iter().map(|(v, &n)| (v, n)).filter(|x| x.1 < r.line).collect();
                     old.sort_by_key(|x| x.1);
+                    if 2 * old.len() > before + 1 {
+                        continue; // it says something else most of the time
+                    }
                     let value = slot.first.iter().find(|x| *x.1 == r.line).map_or(String::new(), |x| x.0.clone());
                     What::Value { name: slot.name.clone(), value, before: old.into_iter().take(4).map(|x| x.0.clone()).collect(), lines: before }
                 }

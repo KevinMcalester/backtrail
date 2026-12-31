@@ -1,6 +1,6 @@
 [package]
 name = "backtrail"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "When something goes wrong on a network: fix the clocks, trace it back to where it started, and see what changed there. From the logs alone."
 license = "AGPL-3.0-or-later"

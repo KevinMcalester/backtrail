@@ -16,7 +16,7 @@ Say which device and when, one of:
   --device ADDRESS --when TIME  such as 2026-06-01T09:30:00
   --trace FILE.json             what backtrail trace --json wrote: its starting device and time
 
-  --window MINUTES              how far to look on both sides (default 60)
+  --window MINUTES              how far to look on both sides (default 60, less in short logs)
   --settings BEFORE AFTER       also compare two copies of a settings file or folder
   --is NAME=ADDRESS             this log was written by the device with this address
   --trust NAME                  a log whose clock you know was right
@@ -115,7 +115,7 @@ fn describe(i: &Item, at: f64, out: &mut String) {
 pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
     let (mut files, mut given) = (Vec::<String>::new(), Vec::<String>::new());
     let (mut device, mut at, mut trace, mut copies, mut trust, mut json, mut year) = (None, None, None, None, None, None, None);
-    let (mut tz, mut window) = (0.0f64, 60.0f64);
+    let (mut tz, mut asked) = (0.0f64, None);
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         let (key, inline) = match a.split_once('=') {
@@ -132,7 +132,7 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
             "--device" => device = Some(next()),
             "--when" => at = Some(next()),
             "--trace" => trace = Some(next()),
-            "--window" => window = number(next()),
+            "--window" => asked = Some(number(next())),
             "--settings" => {
                 let x = next();
                 copies = Some((x, args.next().unwrap_or_else(|| stop("--settings needs two files or folders"))));
@@ -146,7 +146,7 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
             _ => files.push(a),
         }
     }
-    if window <= 0.0 {
+    if asked.is_some_and(|w| w <= 0.0) {
         stop("--window must be more than 0");
     }
     if let Some(p) = &trace {
@@ -189,6 +189,9 @@ pub fn run(args: Vec<String>, brief: bool) -> Vec<Change> {
     let own: Vec<&str> = numbers.iter().filter(|&&n| me.is_some() && found.own[n] == me).map(|&n| logs[n].name.as_str()).collect();
     let _ = writeln!(out, "\n{total} lines are about {device}{}", if own.is_empty() { "; none of these logs is its own, so changes inside it may not show".into() } else { format!("; its own log is {}", own.join(", ")) });
 
+    // short logs: most of the time before it is needed to learn what is usual
+    let before = firsts.iter().filter_map(Firsts::span).map(|x| (at - x.0) / 60.0).fold(0.0, f64::max);
+    let window = asked.unwrap_or_else(|| (before / 4.0).clamp(1.0, 60.0));
     let all = news::around(&firsts, at, window * 60.0);
     let mut items: Vec<Item> = all.iter().enumerate().flat_map(|(n, v)| v.iter().map(move |new| (n, new)))
         .map(|(n, new)| Item { log: &logs[n].name, event: &logs[n].events[rows[n][new.line] as usize], new }).collect();
