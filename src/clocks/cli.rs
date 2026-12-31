@@ -288,6 +288,7 @@ pub fn run(args: Vec<String>) {
         named.push((name, path));
     }
     let (mut from, mut computer) = (Vec::<&str>::new(), Vec::new()); // the file each log came from, and if that was a timeline
+    let mut merged = std::collections::HashMap::new();
     let read = parallel(&named, 4, |(name, path)| {
         let log = read::read(path, name, &opt, threads)?;
         let about = (log.events.len(), log.skipped, log.events.first().map(|e| e.t), log.events.last().map(|e| e.t));
@@ -313,9 +314,10 @@ pub fn run(args: Vec<String>) {
         let (none, mine): (Vec<_>, Vec<_>) = split.logs.into_iter().map(|x| x.0).partition(|l| l.name == NOBODY || l.name == SEVERAL);
         let _ = writeln!(out, "  a Hayabusa timeline of {} computer{}: {}", mine.len(), if mine.len() == 1 { "" } else { "s" },
             mine.iter().map(|l| format!("{} ({})", l.name, l.events.len())).collect::<Vec<_>>().join(", "));
-        if split.joined > 0 {
-            let _ = writeln!(out, "  {} alerts were about an event that already had one", split.joined);
+        if !split.merged.is_empty() {
+            let _ = writeln!(out, "  {} alerts were about an event that already had one", split.merged.len());
         }
+        merged.insert(name.as_str(), split.merged);
         for l in none {
             let _ = writeln!(out, "  {} lines name {} computer, so they belong to no clock and are left out", l.events.len(), if l.name == NOBODY { "no" } else { "more than one" });
         }
@@ -359,7 +361,10 @@ pub fn run(args: Vec<String>) {
                 stop(&format!("Use NAME:LINE with one of these names: {}", logs.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ")))
             };
             (0..logs.len()).filter(|&n| logs[n].name == name || from[n] == name)
-                .find_map(|n| Some((n, logs[n].events.iter().find(|e| e.line == line)?)))
+                .find_map(|n| {
+                    let kept = merged.get(from[n]).and_then(|m| m.get(&line)).unwrap_or(&line);
+                    Some((n, logs[n].events.iter().find(|e| e.line == *kept)?))
+                })
                 .unwrap_or_else(|| stop(&format!("{name} has no line {line} with a readable time and a clock of its own")))
         };
         let (x, y) = (place(&x), place(&y));

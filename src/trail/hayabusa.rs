@@ -11,7 +11,7 @@ type Table = HashMap<u32, Row>;
 pub struct Split {
     pub logs: Vec<(Log, Table)>,       // one for each computer
     pub homes: Vec<(String, String)>,  // a computer, and an address it was seen with
-    pub joined: usize,                 // alerts about an event that another alert was already about
+    pub merged: HashMap<u32, u32>,     // lines of alerts about an event that already had one, and the line that was kept
 }
 
 /// Rows that belong to no single computer, and so to no single clock.
@@ -116,7 +116,7 @@ fn warn(what: String) {
 pub fn split(log: Log, table: &Table) -> Split {
     let mut logs = BTreeMap::<String, (Vec<Event>, Table)>::new();
     let mut seen = HashMap::<(String, String, String, String), u32>::new();
-    let (mut homes, mut joined) = (Vec::new(), 0);
+    let (mut homes, mut merged) = (Vec::new(), HashMap::new());
     let mut lines_of = HashMap::<String, HashSet<u32>>::new();
     let (between, mut left_out) = (separator(table), 0);
     for e in &log.events {
@@ -138,7 +138,7 @@ pub fn split(log: Log, table: &Table) -> Split {
                         t.1 = format!("{} + {title}", t.1);
                     }
                 }
-                joined += 1;
+                merged.insert(e.line, *first);
                 continue;
             }
             seen.insert(key, e.line);
@@ -183,7 +183,7 @@ pub fn split(log: Log, table: &Table) -> Split {
         let corrected = log.notes.corrected.iter().filter(|c| lines_of[&name].contains(&c.0)).copied().collect();
         (Log { name, events, skipped: 0, notes: Notes { corrected, servers: Vec::new() } }, table)
     }).collect();
-    Split { logs, homes, joined }
+    Split { logs, homes, merged }
 }
 
 /// The address each computer had most of the time, and the computer each address belonged to. Only clear cases.
@@ -276,6 +276,21 @@ mod tests {
         ] {
             check(name, &format!("{head}\n{row}\n"));
         }
+    }
+
+    #[test]
+    fn two_alerts_about_one_event() {
+        let path = std::env::temp_dir().join(format!("backtrail-{}-twice.csv", std::process::id()));
+        let path = path.to_str().unwrap().to_string();
+        let row = |rule: &str, n: u32| format!("2026-02-22 22:00:00.123 +00:00,{rule},PC-2,Sec,4624,{n},Type: 3 ¦ SrcIP: 10.0.0.5\n");
+        std::fs::write(&path, format!("Timestamp,RuleTitle,Computer,Channel,EventID,RecordID,Details\n{}{}{}", row("One", 7), row("Two", 7), row("One", 8))).unwrap();
+        let o = super::super::open(&[format!("t={path}")], &[], None, &Options { tz_seconds: 0, year: None }, 2).map_err(|e| panic!("{e}")).ok().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        for place in ["t:2", "t:3", "PC-2:3"] {
+            assert_eq!(o.line(place).map(|(n, at)| o.logs[n].events[at as usize].line), Some(2), "{place}");
+        }
+        assert_eq!(o.line("t:4").map(|(n, at)| o.logs[n].events[at as usize].line), Some(4));
+        assert!(o.line("t:5").is_none());
     }
 
     #[test]
