@@ -85,6 +85,8 @@ It takes the ready-made build for your system and compares it with its checksum.
 
 **From the code, anywhere.** `cargo build --release`, then use `target/release/backtrail`.
 
+What it needs to run, build and test is in [DEPENDENCIES.md](DEPENDENCIES.md).
+
 ## How it works
 
 1. **Clocks.** Lines in two logs that mention the same uncommon thing show how far apart the clocks are. ([whoseclock](https://github.com/KevinMcalester/whoseclock) is this part on its own.)

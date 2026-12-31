@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/KevinMcalester/backtrail/discussions/categories/q-a
+    about: How to use it, or what an answer means. Take private things out of any log lines first.
+  - name: Suggest something
+    url: https://github.com/KevinMcalester/backtrail/discussions/categories/ideas
+    about: A log format it should read, or something it should do. Take private things out of any log lines first.

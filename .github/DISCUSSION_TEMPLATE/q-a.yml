@@ -1,0 +1,31 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Each command explains its options with `--help`, and the [README](https://github.com/KevinMcalester/backtrail#readme) says what the program can't do. If that didn't answer it, ask here.
+
+        **This page is public.** Take out names, addresses, passwords and anything else private first, or use made-up lines. Never post logs of a customer or an employer.
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to know?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you run, and what did it say?
+      description: The command and the part of the output that matters, with private things taken out. File names can be private too.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: The first line of `backtrail --version`, and Linux, macOS or Windows.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you post
+      options:
+        - label: I took out names, addresses, passwords and other private things, or used made-up lines. Nothing here comes from the logs of a customer or an employer.
+          required: true
