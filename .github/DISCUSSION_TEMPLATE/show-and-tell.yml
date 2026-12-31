@@ -1,0 +1,52 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us about a case you tried `backtrail` on. Cases where it was wrong or got stuck are just as useful as cases where it was right.
+
+        **This page is public.** Take out names, addresses, passwords and anything else private first, or use made-up lines. Never post logs of a customer or an employer. The one-page report holds lines from your logs too, so the same goes for the report.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong, and where did you notice it?
+      description: A few sentences, without real names or addresses.
+      placeholder: One computer started to connect to many others at night. I noticed it in its own log.
+    validations:
+      required: true
+  - type: input
+    id: logs
+    attributes:
+      label: Which kinds of logs did you use?
+      placeholder: Suricata EVE, syslog from two servers, a Hayabusa timeline
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it lead to the right place?
+      options:
+        - "It found the right start"
+        - "It stopped early, but was on the right trail"
+        - "It named the wrong device"
+        - "It could not say"
+        - "I don't know the right answer"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did it say?
+      description: Only the part that matters, with private things taken out or replaced. You can leave this empty.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The first line of `backtrail --version`.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you post
+      options:
+        - label: I took out names, addresses, passwords and other private things, or used made-up lines. Nothing here comes from the logs of a customer or an employer.
+          required: true

@@ -1,0 +1,54 @@
+name: Bug report
+description: The program crashed, misread a log, or gave a wrong answer.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Take out names, addresses, passwords and anything else private first, or use made-up lines. Never post logs of a customer or an employer.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command and what it said
+      description: File names can be private too.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: lines
+    attributes:
+      label: A few log lines that show it
+      description: Made-up lines are best. Keep the date and the layout as they were, and replace the rest.
+      placeholder: "2026-06-01 09:30:00 pc-1 connected to 10.0.0.2 port 445"
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The first line of `backtrail --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you post
+      options:
+        - label: I took out names, addresses, passwords and other private things, or used made-up lines. Nothing here comes from the logs of a customer or an employer.
+          required: true
