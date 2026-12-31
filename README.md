@@ -75,41 +75,8 @@ With [Rust](https://rustup.rs) installed: `cargo build --release`, then use `tar
 ## How it works
 
 1. **Clocks.** Lines in two logs that mention the same uncommon thing show how far apart the clocks are. ([whoseclock](https://github.com/KevinMcalester/whoseclock) is this part on its own.)
-2. **Trail.** For every connection that reached the device before the problem, it works out the chance that something this rare came this soon before by accident. Regular traffic scores badly, a one-off just before scores well. If one candidate clearly stands out, it steps back to that device and starts again.
-3. **Changes.** It learns which kinds of lines a device normally writes and which values they hold, and lists what was new around that time, most unusual first.
-
-4. **Holes.** A silence counts as unusual if it is far longer than that log's other pauses, or if other logs saw the device at work meanwhile. Quiet nights don't count.
-
-## How often is it right?
-
-**Trail, recorded traffic.** Two recordings of half an hour from a small private test office, not used while building it:
-
-| | |
-|---|---|
-| 200 random moments when nothing was wrong | blamed nobody |
-| 100 planted trails of three connections, on a port not used there | found the start in 48, stopped early but on the trail in 52 |
-| 100 planted trails on the busiest port | found the start in 28, stopped early but on the trail in 70, wrong device in 2 |
-
-Longer logs help. On a recording of 4.6 hours, which was used while building it, it found the start in 14 of 15 and 12 of 15.
-
-**Trail, made-up offices.** 360 new cases with known answers: 249 right, 20 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 18 of 40.
-
-**Changes.** It learns which kinds of lines a device normally writes and which values they hold, and lists what was new around that time, most unusual first.
-
-4. **Holes.** A silence counts as unusual if it is far longer than that log's other pauses, or if other logs saw the device at work meanwhile. Quiet nights don't count.
-
-## How often is it right?
-
-**Trail, recorded traffic.** Two recordings (3 and 5 hours) from a small private test office, not used while building it:
-
-| | |
-|---|---|
-| 120 random moments when nothing was wrong | blamed a device in 1 |
-| 120 planted trails of three connections | found the start in 78, stopped early but on the trail in 38, wrong device in 4 |
-
-It has more trouble when the trail uses a port that is always busy: on one of the recordings it then found the start in only 3 of 30.
-
-**Changes.** In made-up logs of a day, the planted change was in the top three every time. On recorded traffic it was in the top three in 23 of 30 tries, and at 6 of 30 quiet moments it listed something that meant nothing.
+2. **Trail.** For every connection that reached the device before the problem, it works out the chance that something this rare came this soon before by accident. Regular traffic scores badly, a one-off just before scores well. If one candidate clearly stands out, it steps back to that device and starts again. If the best one is not quite unusual enough, it stops there and names it as a weak lead. In made-up tests about half of those were right.
+3. **Changes.** In made-up logs of a day, the planted change was in the top three every time. On recorded traffic it was in the top three in 23 of 30 tries, and at 6 of 30 quiet moments it listed something that meant nothing.
 
 **Holes.** Three recordings (half an hour to 5 hours) from the same test office, not used while building it: no false claims on the whole logs, and all 50 stretches cut out of a device's log were found. In a fourth, a flood test with 27,000 records in 12 minutes, most clocks could not be compared and it found only 1 of 6.
 
