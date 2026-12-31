@@ -237,10 +237,11 @@ fn stopped(b: &[u8]) -> bool {
     false
 }
 
-/// Reads one JSON object into "a.b" -> text pairs. Lists are checked but skipped. Nothing if the line is not valid.
+/// Reads one JSON object into "a.b" -> text pairs. Lists are checked, but skipped unless asked for. Nothing if the line is not valid.
 struct Json<'a> {
     b: &'a [u8],
     i: usize,
+    lists: bool,
     out: Vec<(String, String)>,
 }
 
@@ -308,7 +309,7 @@ impl Json<'_> {
                     return Some(());
                 }
                 loop {
-                    self.value(name, false, depth + 1)?;
+                    self.value(name, keep && self.lists, depth + 1)?;
                     if self.eat(b',').is_none() {
                         return self.eat(b']');
                     }
@@ -340,7 +341,12 @@ impl Json<'_> {
 
 /// The names and values in a line that is one JSON object.
 pub fn json(raw: &[u8]) -> Option<Vec<(String, String)>> {
-    let mut j = Json { b: raw, i: 0, out: Vec::new() };
+    json_with(raw, false)
+}
+
+/// `lists`: what is in a list counts too, each with the name of the list.
+pub fn json_with(raw: &[u8], lists: bool) -> Option<Vec<(String, String)>> {
+    let mut j = Json { b: raw, i: 0, lists, out: Vec::new() };
     j.value("", true, 0)?;
     j.gap();
     (skip(raw, j.i) == raw.len()).then_some(j.out)
