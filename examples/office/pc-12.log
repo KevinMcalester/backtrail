@@ -1,0 +1,85 @@
+2026-05-28 21:10:29 opened 10.0.1.12:54692 to 10.0.0.13:631
+2026-05-28 21:15:56 service job5 finished
+2026-05-28 21:24:39 opened 10.0.1.12:29969 to 10.0.0.12:993
+2026-05-28 21:43:41 service job7 finished
+2026-05-28 21:43:48 opened 10.0.1.12:48401 to 10.0.0.13:631
+2026-05-28 21:44:43 opened 10.0.1.12:61133 to 10.0.0.12:993
+2026-05-28 21:48:41 service job5 finished
+2026-05-28 21:53:17 service job0 finished
+2026-05-28 22:12:47 service job4 finished
+2026-05-28 22:17:59 opened 10.0.1.12:29167 to 10.0.0.12:993
+2026-05-28 22:20:50 opened 10.0.1.12:31535 to 10.0.0.13:631
+2026-05-28 22:27:49 service job8 finished
+2026-05-28 22:28:47 service job3 finished
+2026-05-28 22:41:29 service job5 finished
+2026-05-28 22:49:35 opened 10.0.1.12:50964 to 10.0.0.13:631
+2026-05-28 22:52:13 service job1 finished
+2026-05-28 23:02:56 service job2 finished
+2026-05-28 23:02:58 service job4 finished
+2026-05-28 23:03:11 service job7 finished
+2026-05-28 23:04:06 service job1 finished
+2026-05-28 23:11:00 service job6 finished
+2026-05-28 23:15:32 opened 10.0.1.12:23753 to 10.0.0.13:631
+2026-05-28 23:30:55 opened 10.0.1.12:38402 to 10.0.0.13:631
+2026-05-28 23:31:35 service job6 finished
+2026-05-28 23:41:43 service job2 finished
+2026-05-29 00:04:48 opened 10.0.1.12:32905 to 10.0.0.12:993
+2026-05-29 00:05:42 service job6 finished
+2026-05-29 00:06:20 service job8 finished
+2026-05-29 00:11:55 service job3 finished
+2026-05-29 00:14:16 service job1 finished
+2026-05-29 00:15:54 service job5 finished
+2026-05-29 00:17:38 service job0 finished
+2026-05-29 00:23:00 service job1 finished
+2026-05-29 00:32:07 service job2 finished
+2026-05-29 00:48:47 accepted from 10.0.1.6 port 36225
+2026-05-29 00:51:36 ERROR application stopped answering
+2026-05-29 00:54:40 service job2 finished
+2026-05-29 00:59:34 service job0 finished
+2026-05-29 01:06:29 opened 10.0.1.12:27826 to 10.0.0.12:993
+2026-05-29 01:07:11 service job2 finished
+2026-05-29 01:11:16 service job7 finished
+2026-05-29 01:16:36 service job5 finished
+2026-05-29 01:16:55 service job5 finished
+2026-05-29 01:25:59 service job2 finished
+2026-05-29 01:27:48 opened 10.0.1.12:42688 to 10.0.0.12:993
+2026-05-29 01:40:29 service job4 finished
+2026-05-29 01:55:09 opened 10.0.1.12:30418 to 10.0.0.12:993
+2026-05-29 01:55:42 opened 10.0.1.12:55233 to 10.0.0.12:993
+2026-05-29 01:55:44 opened 10.0.1.12:23370 to 10.0.0.12:993
+2026-05-29 01:58:52 opened 10.0.1.12:43613 to 10.0.0.13:631
+2026-05-29 02:03:11 service job8 finished
+2026-05-29 02:07:33 service job0 finished
+2026-05-29 02:26:19 service job6 finished
+2026-05-29 02:34:15 opened 10.0.1.12:47817 to 10.0.0.13:631
+2026-05-29 02:35:12 service job4 finished
+2026-05-29 02:38:16 service job8 finished
+2026-05-29 02:40:52 opened 10.0.1.12:24092 to 10.0.0.13:631
+2026-05-29 02:48:32 service job2 finished
+2026-05-29 02:49:38 opened 10.0.1.12:23083 to 10.0.0.12:993
+2026-05-29 02:55:50 service job0 finished
+2026-05-29 03:03:45 service job5 finished
+2026-05-29 03:14:10 opened 10.0.1.12:54704 to 10.0.0.13:631
+2026-05-29 03:16:57 service job0 finished
+2026-05-29 03:27:41 service job0 finished
+2026-05-29 03:33:10 service job1 finished
+2026-05-29 03:36:08 service job0 finished
+2026-05-29 03:39:32 service job8 finished
+2026-05-29 03:43:55 service job1 finished
+2026-05-29 03:44:56 service job8 finished
+2026-05-29 03:50:28 service job7 finished
+2026-05-29 03:54:05 service job5 finished
+2026-05-29 04:06:05 service job0 finished
+2026-05-29 04:11:17 service job8 finished
+2026-05-29 04:15:29 opened 10.0.1.12:38864 to 10.0.0.13:631
+2026-05-29 04:21:11 service job4 finished
+2026-05-29 04:22:13 service job1 finished
+2026-05-29 04:26:09 service job3 finished
+2026-05-29 04:28:03 service job4 finished
+2026-05-29 04:30:14 opened 10.0.1.12:22948 to 10.0.0.13:631
+2026-05-29 04:34:25 service job3 finished
+2026-05-29 04:38:36 opened 10.0.1.12:36908 to 10.0.0.12:993
+2026-05-29 04:45:49 service job7 finished
+2026-05-29 04:51:13 service job3 finished
+2026-05-29 04:52:53 service job0 finished
+2026-05-29 04:56:17 service job8 finished

@@ -1,0 +1,3 @@
+problem: pc-12.log:36
+started on: 10.0.1.9
+path back: 10.0.1.12 <- 10.0.1.6 <- 10.0.1.9

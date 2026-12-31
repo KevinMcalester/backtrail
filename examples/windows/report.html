@@ -1,0 +1,19 @@
+<!DOCTYPE html><!-- backtrail report -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Where it started: PC-11 (10.0.2.11)</title><style>
+:root{color-scheme:light}
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.45 system-ui,'Segoe UI',Roboto,sans-serif;color:#1c2326;background:#fff;max-width:760px;margin:0 auto;padding:32px 24px}
+h1{font-size:26px;line-height:1.2;margin-bottom:6px}
+h2{font-size:16px;margin:22px 0 8px;padding-top:12px;border-top:1px solid #c9d1d4}
+.when,.src{color:#4c5a60;font-size:13px}
+.answer{font-size:18px;line-height:1.4;margin:14px 0 4px}
+ol,ul{padding-left:20px}
+li{margin:0 0 8px;overflow-wrap:anywhere}
+ol.trail{list-style:none;padding:0}
+ol.trail li{display:grid;grid-template-columns:150px 1fr;gap:12px;margin-bottom:10px}
+ol.trail .when{padding-top:2px;font-variant-numeric:tabular-nums}
+code{font:12.5px/1.4 ui-monospace,Consolas,monospace;color:#33434a;overflow-wrap:anywhere}
+footer{margin-top:22px;padding-top:12px;border-top:1px solid #c9d1d4;color:#4c5a60;font-size:13px}
+@media(max-width:520px){ol.trail li{grid-template-columns:1fr;gap:0}}
+@media print{@page{size:auto;margin:13mm}body{font-size:10.5pt;padding:0;max-width:none}h1{font-size:18pt}.answer{font-size:13pt}h2{margin:10pt 0 5pt;padding-top:7pt}li{margin-bottom:4pt;break-inside:avoid}ol.trail li{margin-bottom:5pt}}
+</style></head><body><h1>Where did it start?</h1><p class="when">Problem noticed on PC-17 (10.0.2.17) at 2026-06-01 05:07:58 UTC</p><p class="answer">Most likely on PC-11 (10.0.2.11), around 2026-06-01 04:42:07 UTC. It is the earliest device these logs lead to.</p><p>Chance that the weakest step is a coincidence: about 1 in 139.</p><h2>What happened, in order</h2><ol class="trail"><li><span class="when">2026-06-01 04:42:07</span><span>PC-11 (10.0.2.11) connected to PC-18 (10.0.2.18) on port 3389<br><span class="src">PC-18 line 1181. Chance that this is a coincidence: about 1 in 139</span></span></li><li><span class="when">2026-06-01 04:52:49</span><span>PC-18 (10.0.2.18) connected to PC-16 (10.0.2.16) on port 3389<br><span class="src">PC-16 line 1230. Chance that this is a coincidence: about 1 in 838</span></span></li><li><span class="when">2026-06-01 05:04:46</span><span>PC-16 (10.0.2.16) connected to PC-17 (10.0.2.17) on port 3389<br><span class="src">PC-17 line 1281. Chance that this is a coincidence: less than 1 in 1000</span></span></li><li><span class="when">2026-06-01 05:07:58</span><span>Problem noticed on PC-17 (10.0.2.17)</span></li></ol><h2>What was new on PC-11 (10.0.2.11) around then</h2><ul><li>2026-06-01 04:41:26: Cmdline C:\Tools\sync-helper.exe --password (hidden) is new here; the 21 earlier lines like this said C:\Apps\notes.exe, C:\Apps\mail.exe, C:\Apps\sheet.exe (40.9 s before)<br><code>Proc Exec | Cmdline: C:\Tools\sync-helper.exe --password (hidden) ¦ User: helpdesk ¦ PID: 7719</code> <span class="src">PC-11 line 1180</span></li></ul><h2>What to do next</h2><ul><li>Look at PC-11 (10.0.2.11) first, at what was running and who was signed in around 2026-06-01 04:42:07 UTC.</li></ul><footer>Based on timeline.csv. Where clocks disagreed and it could be measured, the times above are corrected. New or unusual does not mean wrong. This is a lead to check, not proof against a person or a device. Log lines can hold private details, so read this page before you pass it on. Made with backtrail.</footer></body></html>

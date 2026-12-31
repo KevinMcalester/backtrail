@@ -1,0 +1,14 @@
+[package]
+name = "backtrail"
+version = "0.2.0"
+edition = "2024"
+description = "When something goes wrong on a network: fix the clocks, trace it back to where it started, and see what changed there. From the logs alone."
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/KevinMcalester/backtrail"
+keywords = ["incident-response", "dfir", "logs", "forensics", "security"]
+categories = ["command-line-utilities"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

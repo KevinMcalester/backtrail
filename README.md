@@ -1,0 +1,122 @@
+# backtrail
+
+**Something went wrong on a network. Where did it start?**
+
+You have logs from a firewall, some servers and a few computers. Their clocks disagree, and the trouble showed up on a device that may only be the last in a row. `backtrail` puts the logs on one clock, follows the problem back from device to device, and shows what was new where it started. When the logs can't answer, it says so.
+
+One program, no dependencies, no setup. Your files are only read. Nothing is changed, and nothing is sent anywhere.
+
+## Try it
+
+`pc-12` started acting up at line 36 of its own log.
+
+```console
+$ cd examples/office
+$ backtrail *.log --problem pc-12.log:36 --device 10.0.1.12
+
+Clocks
+  pc-12.log: 42 min 33 s ahead, corrected
+  ...
+Working back from the problem
+
+1. 10.0.1.12, 2026-05-29 00:09:03 (known to within 3.0 s)
+   Most likely came from:
+     2026-05-29 00:06:13  10.0.1.6 connected to 10.0.1.12 on port 8080
+       2 min 50 s before; the only time in these logs; coincidence: about 1 in 673
+...
+Where it started
+  10.0.1.9 is the earliest device these logs lead to. Nothing unusual reached it shortly before.
+
+What changed on 10.0.1.9 around 2026-05-28 23:55:24
+...
+```
+
+(Shortened.) There are two more cases to try: `examples/windows`, a Windows timeline, and `examples/hole`, where two hours of one log are missing. All of them are made up, and `answer.txt` holds the right answer.
+
+## Commands
+
+| Command | What it answers |
+|---|---|
+| `backtrail LOGS --problem NAME:LINE` | The whole case, all three below in a row |
+| `backtrail clocks LOGS` | Whose clock is wrong? Which of two lines came first? |
+| `backtrail trace LOGS --problem NAME:LINE` | Which device did it start on? |
+| `backtrail changed LOGS --device ADDRESS --when TIME` | What was new there: a program, an account, an address, a port, or something that went quiet? Compares settings folders too, with `--settings BEFORE AFTER` |
+| `backtrail missing LOGS` | What can't these logs show? Silences, lines only other logs have, cleared logs, and devices without a log |
+
+Add `--report case.html` to the whole case to get it on one page, for someone who wasn't there ([example](examples/office/report.html)). Passwords it recognises are hidden, but read the page before you pass it on.
+
+Each one explains its options with `--help`. It reads Suricata EVE and other JSON lines, Zeek, syslog, firewall logs, web server logs, CSV with a time column, and most text logs with a date.
+
+### Windows
+
+Turn event logs into a timeline with [Hayabusa](https://github.com/Yamato-Security/hayabusa), then hand it over, alone or next to other logs:
+
+```console
+$ hayabusa csv-timeline -d logs -o timeline.csv
+$ backtrail timeline.csv firewall.log --problem timeline.csv:1204 --report case.html
+```
+
+A timeline holds many computers, and each has its own clock, so `backtrail` takes it apart into one log per computer. It reads CSV and JSON lines (`json-timeline -L`) with Hayabusa's normal, ISO 8601 or RFC 3339 times. The `clocks` command still treats a timeline as one log.
+
+## Install
+
+With [Rust](https://rustup.rs) installed: `cargo build --release`, then use `target/release/backtrail`.
+
+## How it works
+
+1. **Clocks.** Lines in two logs that mention the same uncommon thing show how far apart the clocks are. ([whoseclock](https://github.com/KevinMcalester/whoseclock) is this part on its own.)
+2. **Trail.** For every connection that reached the device before the problem, it works out the chance that something this rare came this soon before by accident. Regular traffic scores badly, a one-off just before scores well. If one candidate clearly stands out, it steps back to that device and starts again.
+3. **Changes.** It learns which kinds of lines a device normally writes and which values they hold, and lists what was new around that time, most unusual first.
+
+4. **Holes.** A silence counts as unusual if it is far longer than that log's other pauses, or if other logs saw the device at work meanwhile. Quiet nights don't count.
+
+## How often is it right?
+
+**Trail, recorded traffic.** Two recordings of half an hour from a small private test office, not used while building it:
+
+| | |
+|---|---|
+| 200 random moments when nothing was wrong | blamed nobody |
+| 100 planted trails of three connections, on a port not used there | found the start in 48, stopped early but on the trail in 52 |
+| 100 planted trails on the busiest port | found the start in 28, stopped early but on the trail in 70, wrong device in 2 |
+
+Longer logs help. On a recording of 4.6 hours, which was used while building it, it found the start in 14 of 15 and 12 of 15.
+
+**Trail, made-up offices.** 360 new cases with known answers: 249 right, 20 wrong, and the rest stopped early or could not be placed. When every step waited up to two hours, it found 18 of 40.
+
+**Changes.** It learns which kinds of lines a device normally writes and which values they hold, and lists what was new around that time, most unusual first.
+
+4. **Holes.** A silence counts as unusual if it is far longer than that log's other pauses, or if other logs saw the device at work meanwhile. Quiet nights don't count.
+
+## How often is it right?
+
+**Trail, recorded traffic.** Two recordings (3 and 5 hours) from a small private test office, not used while building it:
+
+| | |
+|---|---|
+| 120 random moments when nothing was wrong | blamed a device in 1 |
+| 120 planted trails of three connections | found the start in 78, stopped early but on the trail in 38, wrong device in 4 |
+
+It has more trouble when the trail uses a port that is always busy: on one of the recordings it then found the start in only 3 of 30.
+
+**Changes.** In made-up logs of a day, the planted change was in the top three every time. On recorded traffic it was in the top three in 23 of 30 tries, and at 6 of 30 quiet moments it listed something that meant nothing.
+
+**Holes.** Three recordings (half an hour to 5 hours) from the same test office, not used while building it: no false claims on the whole logs, and all 50 stretches cut out of a device's log were found. In a fourth, a flood test with 27,000 records in 12 minutes, most clocks could not be compared and it found only 1 of 6.
+
+**Windows.** Only tested on made-up timelines so far, in Hayabusa's format. It found the start of all 20 trails, also with clocks 2 minutes apart. With a firewall log and clocks up to an hour apart it found 11 and stopped early in 9. It never named a wrong computer. If you try it on a real timeline, please tell me how it went.
+
+Try it on your own records with `tests/real_trail.py`, `tests/real_changed.py` and `tests/real_missing.py`.
+
+## What it can't do
+
+- It can't see what no log wrote down. A step through a device without logs, or a USB stick, ends the trail.
+- Trails that wait for hours between steps stop early about half the time. So do trails through a server that gets the same kind of connection all day.
+- A person who types believable fake lines into a log without touching the clock will not be noticed.
+- The clocks need logs that share something: an address, a port, a name.
+- It gives leads to check, not proof. Don't accuse anyone because of it.
+
+## Licence
+
+Copyright (C) 2026 KevinMcalester
+
+[AGPL-3.0-or-later](LICENSE). You may use, change and share it, also at work. If you pass on a changed version, or let others use one over a network, you have to share its source under the same licence. There is no warranty.
