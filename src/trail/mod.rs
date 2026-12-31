@@ -55,6 +55,7 @@ pub struct Opened {
     pub found: Found,
     pub names: Vec<String>, // of all files, also the empty ones
     pub files: Vec<String>, // the file each log came from
+    pub merged: HashMap<String, HashMap<u32, u32>>, // for each timeline, lines about an event that already had one, and that one
     pub unseen: Vec<Row>,   // lines that another log should have had too
 }
 
@@ -63,8 +64,10 @@ impl Opened {
     pub fn line(&self, place: &str) -> Option<(usize, u32)> {
         let (name, line) = place.rsplit_once(':')?;
         let line = line.parse::<u32>().ok()?;
-        (0..self.logs.len()).filter(|&n| self.logs[n].name == name || self.files[n] == name)
-            .find_map(|n| Some((n, self.logs[n].events.iter().position(|e| e.line == line)? as u32)))
+        (0..self.logs.len()).filter(|&n| self.logs[n].name == name || self.files[n] == name).find_map(|n| {
+            let kept = self.merged.get(&self.files[n]).and_then(|m| m.get(&line)).unwrap_or(&line);
+            Some((n, self.logs[n].events.iter().position(|e| e.line == *kept)? as u32))
+        })
     }
     /// The address of a device that was given by its name, such as PC-12.
     pub fn address(&self, device: &str) -> Option<String> {
@@ -93,6 +96,7 @@ pub fn open(files: &[String], given: &[String], trust: Option<&str>, opt: &Optio
     }
     let mut out = String::new();
     let (mut logs, mut named, mut from, mut homes): (Vec<Log>, Named, Vec<String>, Vec<(String, String)>) = Default::default();
+    let mut merged = HashMap::new();
     let read = parallel(&paths, 4, |(name, path)| Ok::<_, std::io::Error>((read::read(path, name, opt, threads)?, tables(path)?)));
     for ((name, path), got) in paths.iter().zip(read) {
         let (log, table) = got.map_err(|e| format!("cannot read {path}: {e}"))?;
@@ -101,8 +105,9 @@ pub fn open(files: &[String], given: &[String], trust: Option<&str>, opt: &Optio
         if let Some(rows) = hayabusa::rows(&log, &table) {
             let split = hayabusa::split(log, &rows);
             let _ = writeln!(out, ", a Hayabusa timeline of {} computer{}{}", split.logs.len(), if split.logs.len() == 1 { "" } else { "s" },
-                if split.joined > 0 { format!("; {} alerts were about an event that already had one", split.joined) } else { String::new() });
+                if !split.merged.is_empty() { format!("; {} alerts were about an event that already had one", split.merged.len()) } else { String::new() });
             homes.extend(split.homes);
+            merged.insert(name.clone(), split.merged);
             for (mut l, t) in split.logs {
                 if logs.iter().any(|o| o.name == l.name) || paths.iter().any(|p| p.0 == l.name) {
                     l.name = format!("{name}/{}", l.name);
@@ -191,5 +196,5 @@ pub fn open(files: &[String], given: &[String], trust: Option<&str>, opt: &Optio
     let _ = writeln!(out, "  {} connections found", found.links.len());
     let names = paths.into_iter().map(|p| p.0).collect();
     let unseen = clocks.map_or(Vec::new(), |c| c.unseen);
-    Ok(Opened { text: out, logs, named, placed, found, names, files: from, unseen })
+    Ok(Opened { text: out, logs, named, placed, found, names, files: from, merged, unseen })
 }
