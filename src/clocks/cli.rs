@@ -6,11 +6,16 @@ use crate::clocks::matching::{Compared, WINDOW};
 use crate::clocks::read::{self, Event, Log, Options};
 use crate::clocks::solve::{Clocks, DELAY};
 use crate::clocks::{amount, parallel, when};
+use crate::trail::hayabusa::{self, NOBODY, SEVERAL};
+
+const FEW: usize = 10; // moments; computers in a timeline often share no more than this
 
 const HELP: &str = "backtrail clocks: find out whose clock is wrong, from the logs alone.
 Your log files are only read, never changed or sent anywhere.
 
-usage: backtrail clocks [options] LOG LOG [LOG ...]      each LOG is a file, or NAME=FILE
+usage: backtrail clocks [options] LOG [LOG ...]      each LOG is a file, or NAME=FILE
+
+A Hayabusa timeline counts as one log for each computer in it, called by the computer's name.
 
   --first NAME:LINE NAME:LINE   which of two lines happened first?
   --timeline FILE.csv           write every line on one clock, with its uncertainty
@@ -22,7 +27,7 @@ usage: backtrail clocks [options] LOG LOG [LOG ...]      each LOG is a file, or 
   --year YEAR                   year for logs that do not say one (default: from the file date)
   --version, --help";
 
-fn describe(r: &Compared, logs: &[Log], out: &mut String) {
+fn describe(r: &Compared, logs: &[Log], computer: &[bool], out: &mut String) {
     let (a, b) = (&logs[r.a].name, &logs[r.b].name);
     let _ = writeln!(out, "\n{a}  and  {b}");
     if !r.ok() {
@@ -44,6 +49,9 @@ fn describe(r: &Compared, logs: &[Log], out: &mut String) {
             let _ = writeln!(out, "    That is close to a whole time zone step, so check the time zone settings first.");
         }
         let _ = writeln!(out, "    {} separate moments agree; the next best explanation has {}.", s.moments, s.rival);
+        if s.moments < FEW && s.rival > 0 && (computer[r.a] || computer[r.b]) {
+            out.push_str("    Do not rely on this: with so few moments and a second answer, it was wrong more often than right on made-up timelines.\n");
+        }
         for (x, y, w) in s.examples.iter().take(2) {
             let _ = writeln!(out, "    e.g. {a} line {} {}  =  {b} line {} {}  ({w})", x.line, &when(x.t)[11..], y.line, &when(y.t)[11..]);
         }
@@ -62,6 +70,21 @@ fn describe(r: &Compared, logs: &[Log], out: &mut String) {
     }) {
         let _ = writeln!(out, "  The difference changed part way: one of these two clocks was changed while logging.");
     }
+}
+
+/// The computers of a timeline make many pairs, and most say little to each other: one line for all of those.
+fn silent(pairs: &[&Compared], out: &mut String) {
+    let mut why: Vec<(&str, usize)> = Vec::new();
+    for r in pairs {
+        let reason = r.reason.split(" (").next().unwrap_or("");
+        match why.iter_mut().find(|w| w.0 == reason) {
+            Some(w) => w.1 += 1,
+            None => why.push((reason, 1)),
+        }
+    }
+    why.sort_by_key(|w| std::cmp::Reverse(w.1));
+    let _ = writeln!(out, "\nCannot tell for {} pairs with a computer from a timeline (--json lists them):", pairs.len());
+    why.iter().for_each(|w| { let _ = writeln!(out, "  {}: {}", w.1, w.0); });
 }
 
 fn summary(c: &Clocks, trusted: bool, out: &mut String) {
@@ -113,8 +136,11 @@ fn summary(c: &Clocks, trusted: bool, out: &mut String) {
         let _ = writeln!(out, "  {} matched no single log well enough, but it does match the others together: {:+.1} s against {} ({} moments).",
             name(r.b), s.offset, name(c.reference), s.moments);
     }
-    for n in (0..c.logs.len()).filter(|n| !c.paths.contains_key(n)) {
-        let _ = writeln!(out, "  {}: could not be placed. Do not compare its times with the others.", name(n));
+    let unplaced: Vec<usize> = (0..c.logs.len()).filter(|n| !c.paths.contains_key(n)).collect();
+    if unplaced.len() > 3 {
+        let _ = writeln!(out, "  {}: could not be placed. Do not compare their times with the others, or with each other.", list(&unplaced));
+    } else {
+        unplaced.iter().for_each(|&n| { let _ = writeln!(out, "  {}: could not be placed. Do not compare its times with the others.", name(n)); });
     }
     let mut rows = Vec::new();
     for (n, o) in c.own.iter().enumerate() {
@@ -245,9 +271,6 @@ pub fn run(args: Vec<String>) {
             _ => files.push(a),
         }
     }
-    if files.len() < 2 {
-        stop("give at least two logs (--help shows how)");
-    }
     if delay < 0.0 {
         stop("--delay cannot be negative");
     }
@@ -264,15 +287,49 @@ pub fn run(args: Vec<String>) {
         }
         named.push((name, path));
     }
-    for ((name, path), log) in named.iter().zip(parallel(&named, 4, |(name, path)| read::read(path, name, &opt, threads))) {
-        let log = log.unwrap_or_else(|e| stop(&format!("cannot read {path}: {e}")));
-        let span = match (log.events.first(), log.events.last()) {
-            (Some(x), Some(y)) => format!(", {} to {}", when(x.t), when(y.t)),
+    let (mut from, mut computer) = (Vec::<&str>::new(), Vec::new()); // the file each log came from, and if that was a timeline
+    let read = parallel(&named, 4, |(name, path)| {
+        let log = read::read(path, name, &opt, threads)?;
+        let about = (log.events.len(), log.skipped, log.events.first().map(|e| e.t), log.events.last().map(|e| e.t));
+        Ok::<_, std::io::Error>((about, hayabusa::open(log, path)?))
+    });
+    for ((name, path), got) in named.iter().zip(read) {
+        let ((lines, skipped, start, end), log) = got.unwrap_or_else(|e| stop(&format!("cannot read {path}: {e}")));
+        let span = match (start, end) {
+            (Some(x), Some(y)) => format!(", {} to {}", when(x), when(y)),
             _ => String::new(),
         };
-        let none = if log.skipped > 0 { format!(" ({} lines without a readable time)", log.skipped) } else { String::new() };
-        let _ = writeln!(out, "{name}: {} lines{span}{none}", log.events.len());
-        logs.push(log);
+        let none = if skipped > 0 { format!(" ({skipped} lines without a readable time)") } else { String::new() };
+        let _ = writeln!(out, "{name}: {lines} lines{span}{none}");
+        let split = match log {
+            Err(log) => {
+                logs.push(log);
+                from.push(name);
+                computer.push(false);
+                continue;
+            }
+            Ok(split) => split,
+        };
+        let (none, mine): (Vec<_>, Vec<_>) = split.logs.into_iter().map(|x| x.0).partition(|l| l.name == NOBODY || l.name == SEVERAL);
+        let _ = writeln!(out, "  a Hayabusa timeline of {} computer{}: {}", mine.len(), if mine.len() == 1 { "" } else { "s" },
+            mine.iter().map(|l| format!("{} ({})", l.name, l.events.len())).collect::<Vec<_>>().join(", "));
+        if split.joined > 0 {
+            let _ = writeln!(out, "  {} alerts were about an event that already had one", split.joined);
+        }
+        for l in none {
+            let _ = writeln!(out, "  {} lines name {} computer, so they belong to no clock and are left out", l.events.len(), if l.name == NOBODY { "no" } else { "more than one" });
+        }
+        for mut l in mine {
+            if logs.iter().any(|o| o.name == l.name) || named.iter().any(|p| p.0 == l.name) {
+                l.name = format!("{name}/{}", l.name);
+            }
+            logs.push(l);
+            from.push(name);
+            computer.push(true);
+        }
+    }
+    if logs.len() < 2 {
+        stop("give at least two logs, or a timeline of at least two computers (--help shows how)");
     }
     for item in &late {
         let found = item.rsplit_once('=').and_then(|(n, s)| Some((logs.iter().position(|l| l.name == n)?, s.parse::<f64>().ok()?)));
@@ -280,17 +337,30 @@ pub fn run(args: Vec<String>) {
         logs[n].events.iter_mut().for_each(|e| e.t -= s);
         logs[n].notes.corrected.iter_mut().for_each(|c| c.2 -= s);
     }
+    if logs.len() > 30 {
+        eprintln!("backtrail: note: {} logs make {} pairs to compare, which can take minutes", logs.len(), logs.len() * (logs.len() - 1) / 2);
+    }
     let trusted = trust.map(|t| logs.iter().position(|l| l.name == t).unwrap_or_else(|| stop(&format!("no log called '{t}'"))));
     let c = Clocks::new(&logs, trusted, delay, threads);
-    c.results.iter().for_each(|r| describe(r, &logs, &mut out));
+    let (quiet, told): (Vec<_>, Vec<_>) = c.results.iter().partition(|r| !r.ok() && (computer[r.a] || computer[r.b]));
+    told.iter().for_each(|r| describe(r, &logs, &computer, &mut out));
+    if quiet.len() > 3 {
+        silent(&quiet, &mut out);
+    } else {
+        quiet.iter().for_each(|r| describe(r, &logs, &computer, &mut out));
+    }
     summary(&c, trusted.is_some(), &mut out);
     if let Some((x, y)) = first {
         let place = |p: &str| -> (usize, &Event) {
-            let found = p.rsplit_once(':').and_then(|(n, l)| Some((logs.iter().position(|x| x.name == n)?, l.parse::<u32>().ok()?)));
-            let Some((n, line)) = found else {
+            // a line of a timeline can be given by the file or by the computer
+            let found = p.rsplit_once(':').and_then(|(n, l)| Some((n, l.parse::<u32>().ok()?)));
+            let known = |n: &str| logs.iter().any(|l| l.name == n) || from.contains(&n);
+            let Some((name, line)) = found.filter(|x| known(x.0)) else {
                 stop(&format!("Use NAME:LINE with one of these names: {}", logs.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ")))
             };
-            (n, logs[n].events.iter().find(|e| e.line == line).unwrap_or_else(|| stop(&format!("{} line {line} has no readable time", logs[n].name))))
+            (0..logs.len()).filter(|&n| logs[n].name == name || from[n] == name)
+                .find_map(|n| Some((n, logs[n].events.iter().find(|e| e.line == line)?)))
+                .unwrap_or_else(|| stop(&format!("{name} has no line {line} with a readable time and a clock of its own")))
         };
         let (x, y) = (place(&x), place(&y));
         let (verdict, why) = c.order(x, y);

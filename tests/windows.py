@@ -148,6 +148,20 @@ def ask(program, seed, **k):
     return ("right" if who == trail[0] else "early" if who in trail else "wrong"), f"{who} {trail}\n{p.stdout}"
 
 
+def clocks(program, seed, skew=3600.0):
+    """The clocks command with a firewall log to trust: differences it is sure of, right and wrong, with and without a second answer."""
+    out, _, _, ip, wall = world(seed, skew=skew, firewall=True)
+    r = random.Random(seed)
+    off = {c: r.uniform(-skew, skew) for c in ip} | {"fw.log": 0.0}  # the first thing world() draws
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "t.csv").write_text(table(out), encoding="utf-8")
+        Path(d, "fw.log").write_text("".join(f"{stamp(t)} {x}\n" for t, x in sorted(wall)))
+        subprocess.run([program, "clocks", "t.csv", "fw.log", "--trust", "fw.log", "--json", "o.json"], cwd=d, capture_output=True, check=True)
+        o = json.loads(Path(d, "o.json").read_text(encoding="utf-8"))
+    said = [(abs(p["segments"][0]["b_minus_a_s"] - off[p["b"]] + off[p["a"]]) < 5, p["segments"][0]["next_best"] > 0) for p in o["pairs"] if p["status"] == "ok"]
+    return len(o["own_evidence"]) == len(ip) + 1, said
+
+
 if __name__ == "__main__":
     program, tries = str(Path(sys.argv[1]).resolve()), int(sys.argv[2]) if len(sys.argv) > 2 else 20
     for title, k in (("timeline alone, clocks within 1 s", {}), ("same, as JSON lines", {"kind": "jsonl"}), ("clocks up to 2 min apart", {"skew": 120.0}),
@@ -157,6 +171,11 @@ if __name__ == "__main__":
         print(f"{title:46}", {w: sum(x[0] == w for x in got) for w in ("right", "early", "wrong", "failed")}, flush=True)
         if "-v" in sys.argv:
             print(next((x[1][:3500] for x in got if x[0] != "right"), ""))
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(lambda s: clocks(program, s), range(100, 100 + tries)))
+    said = [x for g in got for x in g[1]]
+    print(f"clocks: every computer its own log in {sum(g[0] for g in got)} of {tries}; differences right {sum(x[0] for x in said)}, wrong {sum(not x[0] for x in said)},",
+          f"of those with a second answer {sum(not x[0] and x[1] for x in said)}", flush=True)
     for kind, styles in (("csv", [*TIMES, "multiline", "tabs"]), ("jsonl", list(TIMES)), ("json", ["spread", "list"])):
         for style in styles:
             with ThreadPoolExecutor(6) as pool:
