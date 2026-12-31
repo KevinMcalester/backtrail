@@ -1,5 +1,4 @@
 //! Walks back from a problem: what reached this device before it, and is that more than coincidence?
-//! The rules are the same as in whostarted/trace.py.
 use crate::trail::links::{Found, Link, Names, Placed, Seen};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::clocks::read::{Event, Log};
