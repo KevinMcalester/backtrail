@@ -77,8 +77,41 @@ fn case(args: Vec<String>) {
     }
 }
 
+/// True if the name fits a pattern with * and ?, large and small letters alike.
+fn fits(name: &[char], pattern: &[char]) -> bool {
+    match pattern.first() {
+        None => name.is_empty(),
+        Some('*') => (0..=name.len()).any(|i| fits(&name[i..], &pattern[1..])),
+        Some(c) => name.first().is_some_and(|n| *c == '?' || n.to_lowercase().eq(c.to_lowercase())) && fits(&name[1..], &pattern[1..]),
+    }
+}
+
+/// Windows leaves *.log to the program; other systems have already replaced it by the names.
+fn expand(arg: String) -> Vec<String> {
+    if !cfg!(windows) || arg.starts_with("--") || !arg.contains(['*', '?']) {
+        return vec![arg];
+    }
+    let (folder, pattern) = arg.rfind(['/', '\\']).map_or(("", arg.as_str()), |i| arg.split_at(i + 1));
+    let pattern: Vec<char> = pattern.chars().collect();
+    let mut found: Vec<String> = std::fs::read_dir(if folder.is_empty() { "." } else { folder }).into_iter().flatten().flatten()
+        .filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| fits(&n.chars().collect::<Vec<_>>(), &pattern)).map(|n| format!("{folder}{n}")).collect();
+    found.sort();
+    if found.is_empty() { vec![arg] } else { found }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn patterns() {
+        let fits = |n: &str, p: &str| super::fits(&n.chars().collect::<Vec<_>>(), &p.chars().collect::<Vec<_>>());
+        assert!(fits("pc-4.LOG", "*.log") && fits("pc-4.log", "pc-?.log") && fits("a.log", "*"));
+        assert!(!fits("pc-12.log", "pc-?.log") && !fits("a.log.txt", "*.log") && !fits("", "?"));
+    }
+}
+
 fn main() {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).flat_map(expand).collect();
     match args.first().map(String::as_str) {
         None | Some("--help" | "-h" | "help") => println!("{HELP}"),
         Some("--version") => println!("backtrail {}\nCopyright (C) 2026 KevinMcalester. Licence: AGPL-3.0-or-later. No warranty.", env!("CARGO_PKG_VERSION")),

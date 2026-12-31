@@ -6,6 +6,10 @@ You have logs from a firewall, some servers and a few computers. Their clocks di
 
 One program, no dependencies, no setup. Your files are only read. Nothing is changed, and nothing is sent anywhere.
 
+![backtrail follows a problem on one computer back through two others](demo/trail.gif)
+
+(The logs are made up, and the output is slowed down so you can read it.)
+
 ## Try it
 
 `pc-12` started acting up at line 36 of its own log.
@@ -56,7 +60,13 @@ $ hayabusa csv-timeline -d logs -o timeline.csv
 $ backtrail timeline.csv firewall.log --problem timeline.csv:1204 --report case.html
 ```
 
+![A Windows timeline, traced back through four computers](demo/windows.gif)
+
 A timeline holds many computers, and each has its own clock, so `backtrail` takes it apart into one log per computer. It reads CSV and JSON lines (`json-timeline -L`) with Hayabusa's normal, ISO 8601 or RFC 3339 times. The `clocks` command still treats a timeline as one log.
+
+### Is something missing?
+
+![backtrail finds a stretch of more than two hours that was cut out of a log](demo/missing.gif)
 
 ## Install
 
