@@ -52,6 +52,17 @@ pub fn tell(o: &Opened, s: &Silence) -> String {
     t
 }
 
+/// The first and last moment of a log on the common clock, as in everything else that is told. True if that clock is not known.
+fn covers(o: &Opened, n: usize) -> (f64, f64, bool) {
+    let ends = |t: &mut dyn Iterator<Item = f64>| t.fold((f64::MAX, f64::MIN), |x, t| (x.0.min(t), x.1.max(t)));
+    let (a, b) = ends(&mut o.placed[n].iter().flatten().map(|p| p.0));
+    if a <= b {
+        return (a, b, false);
+    }
+    let (a, b) = ends(&mut o.logs[n].events.iter().map(|e| e.t));
+    (a, b, true)
+}
+
 /// The findings as sentences, by heading.
 pub fn found(o: &Opened) -> Vec<(&'static str, Vec<String>)> {
     let name = |n: usize| o.logs[n].name.as_str();
@@ -129,9 +140,9 @@ pub fn run(args: Vec<String>) {
     }
     let mut out = o.text.clone();
     let _ = writeln!(out, "\nWhat each log covers");
-    for l in &o.logs {
-        let (a, b) = l.events.iter().fold((f64::MAX, f64::MIN), |x, e| (x.0.min(e.t), x.1.max(e.t)));
-        let _ = writeln!(out, "  {}: {} to {}, {} lines", l.name, when(a), when(b), l.events.len());
+    for (n, l) in o.logs.iter().enumerate() {
+        let (a, b, own) = covers(&o, n);
+        let _ = writeln!(out, "  {}: {} to {}, {} lines{}", l.name, when(a), when(b), l.events.len(), if own { ", by its own clock" } else { "" });
     }
     let mut any = false;
     for (title, list) in found(&o) {
@@ -157,4 +168,26 @@ pub fn run(args: Vec<String>) {
         let _ = writeln!(out, "\nWrote {p}.");
     }
     crate::output::print(&out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_the_corrected_time() {
+        let dir = std::env::temp_dir().join(format!("backtrail-covers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, ahead: usize, words: &str| {
+            let lines: String = (0..60).map(|n| (n, n * 3 + n * n % 7)).map(|(n, m)| format!("2026-06-01 {:02}:{:02}:00 {words} SRC=10.0.1.{} DST=10.0.0.1 SPT={} DPT=22\n", ahead + m / 60, m % 60, n % 9 + 2, 31_000 + n * 7)).collect();
+            let path = dir.join(name);
+            std::fs::write(&path, lines).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let files = [write("fw.log", 0, "fw ACCEPT"), write("srv.log", 5, "srv seen")];
+        let o = open(&files, &[], Some("fw.log"), &Options { tz_seconds: 0, year: None }, 1).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let ((a, b, own), (c, d, _)) = (covers(&o, 1), covers(&o, 0));
+        assert!(!own && (a - c).abs() < 2.0 && (b - d).abs() < 2.0, "{a} {b} {c} {d}");
+    }
 }

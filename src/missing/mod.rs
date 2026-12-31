@@ -2,7 +2,8 @@
 pub mod cli;
 
 use crate::clocks::witness;
-use crate::trail::Opened;
+use crate::trail::links::Link;
+use crate::trail::{Opened, lines};
 use std::collections::{HashMap, HashSet};
 
 const DAY: f64 = 86_400.0;
@@ -138,12 +139,35 @@ pub fn silences(o: &Opened) -> Vec<Silence> {
     out
 }
 
+/// Every port that a log names, with the time and who used it.
+fn ports_in(o: &Opened, n: usize) -> HashMap<u16, Vec<(f64, Option<String>)>> {
+    let mut all = HashMap::<_, Vec<_>>::new();
+    for (e, p) in o.logs[n].events.iter().zip(&o.placed[n]) {
+        if let (Some(p), Some((Some(port), src))) = (p, lines::read(e.raw, o.named[n].get(&e.line).map(Vec::as_slice)).map(|s| (s.sport, s.src))) {
+            all.entry(port).or_default().push((p.0, src));
+        }
+    }
+    all
+}
+
+/// True if the log has a connection from the same port at about the same time. In a flood ports come back within seconds, and
+/// then nobody can tell which of two connections it wrote down.
+fn unclear(o: &Opened, l: &Link, ports: &HashMap<u16, Vec<(f64, Option<String>)>>) -> bool {
+    l.seen.iter().any(|&(m, at)| {
+        let e = &o.logs[m].events[at as usize];
+        let Some(s) = lines::read(e.raw, o.named[m].get(&e.line).map(Vec::as_slice)) else { return false };
+        s.sport.and_then(|p| ports.get(&p)).into_iter().flatten()
+            .any(|(t, src)| (t - l.t).abs() <= SHORT + l.err && (src.is_none() || s.src.is_none() || *src == s.src))
+    })
+}
+
 pub fn gone(o: &Opened, silences: &[Silence]) -> Vec<Gone> {
     let mut out = Vec::new();
     for (n, me) in o.found.own.iter().enumerate().filter_map(|(n, m)| m.map(|m| (n, m))) {
         // lines whose clock could not be checked are there, they just can't be matched
         let mut loose: Vec<f64> = o.placed[n].iter().zip(&o.logs[n].events).filter(|x| x.0.is_none()).map(|x| x.1.t).collect();
         loose.sort_by(f64::total_cmp);
+        let mut known = None;
         let mut ports = HashMap::<(Option<u16>, bool), Vec<usize>>::new();
         for (i, l) in o.found.links.iter().enumerate().filter(|x| !x.1.stopped && (x.1.src == me || x.1.dst == me) && between(&loose, x.1.t - SHORT, x.1.t + SHORT) == 0) {
             ports.entry((l.dport, l.src == me)).or_default().push(i);
@@ -158,6 +182,10 @@ pub fn gone(o: &Opened, silences: &[Silence]) -> Vec<Gone> {
                 let (from, to) = (links[0].t, links[links.len() - 1].t);
                 // a silence says this already
                 if silences.iter().any(|s| s.log == n && s.from - 60.0 <= from && to <= s.to + 60.0) {
+                    continue;
+                }
+                let known = known.get_or_insert_with(|| ports_in(o, n));
+                if 2 * links.iter().filter(|l| unclear(o, l, known)).count() >= links.len() {
                     continue;
                 }
                 let by: std::collections::BTreeSet<usize> = links.iter().flat_map(|l| l.seen.iter().map(|s| s.0)).collect();
